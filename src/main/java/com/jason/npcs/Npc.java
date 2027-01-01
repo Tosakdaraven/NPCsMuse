@@ -102,6 +102,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     private int descansoTimer;
     private int fugindoTimer;
     private Vec3 fugirDe;
+    boolean esperandoAqui;
+    private BlockPos pontoEspera;
+    String conjuge;
+    private String entregarTipo, entregarDetalhe;
     final Map<UUID, Integer> confianca = new HashMap<>();
     String nome = "";
     int fome = 16;
@@ -200,12 +204,30 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
                 return !getMainHandItem().is(Items.BOW) && super.canUse();
             }
         });
-        goalSelector.addGoal(6, new WaterAvoidingRandomStrollGoal(this, 0.75));
+        goalSelector.addGoal(6, new WaterAvoidingRandomStrollGoal(this, 0.75) {
+            @Override public boolean canUse() {
+                return !esperandoAqui && seguindo == null && tarefaTipo == null && super.canUse();
+            }
+        });
         goalSelector.addGoal(7, new LookAtPlayerGoal(this, Player.class, 8));
         goalSelector.addGoal(8, new RandomLookAroundGoal(this));
-        targetSelector.addGoal(1, new HurtByTargetGoal(this));
-        targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Monster.class, true));
+        targetSelector.addGoal(1, new HurtByTargetGoal(this) {
+            @Override public boolean canUse() { return equipadoParaLutar() && super.canUse(); }
+        });
+        targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Monster.class, true) {
+            @Override public boolean canUse() { return equipadoParaLutar() && super.canUse(); }
+        });
     }
+
+    boolean equipadoParaLutar() {
+        String mao = getMainHandItem().getDescriptionId();
+        boolean espada = mao.contains("sword");
+        boolean armadura = !getItemBySlot(EquipmentSlot.CHEST).isEmpty()
+                && !getItemBySlot(EquipmentSlot.LEGS).isEmpty();
+        return espada && armadura;
+    }
+
+    String movimento() { return esperandoAqui ? "esperando" : seguindo != null ? "seguindo" : "livre"; }
 
     @Override public void performRangedAttack(LivingEntity alvo, float forca) {
         Arrow flecha = new Arrow(level(), this);
@@ -220,6 +242,24 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         if (level().isClientSide) return InteractionResult.SUCCESS;
         if (!(jogador instanceof ServerPlayer p)) return InteractionResult.PASS;
         ItemStack naMao = p.getItemInHand(mao);
+        if (naMao.is(NpcsMod.ANEL_PRATA.get()) && mao == InteractionHand.MAIN_HAND) {
+            if (confiancaDe(p) >= 100 && conjuge == null) {
+                if (!p.isCreative()) naMao.shrink(1);
+                conjuge = p.getName().getString();
+                estadoCivil = "Casado";
+                Rede.balao(this, "Sim! Eu aceito, " + conjuge + "!");
+                falarPerto(p, "Sim! Eu aceito! Agora somos casados, " + conjuge + ".");
+                if (level() instanceof ServerLevel m)
+                    m.sendParticles(net.minecraft.core.particles.ParticleTypes.HEART,
+                            getX(), getY() + 2.2, getZ(), 12, 0.4, 0.3, 0.4, 0.05);
+            } else if (conjuge != null) {
+                falarPerto(p, "Eu já sou casado(a) com " + conjuge + ".");
+            } else {
+                falarPerto(p, "A gente ainda não chegou lá... confiança " + confiancaDe(p)
+                        + "/100. Quando for 100, eu aceito o anel.");
+            }
+            return InteractionResult.CONSUME;
+        }
         int presente = valorPresente(naMao.getItem());
         if (presente > 0 && mao == InteractionHand.MAIN_HAND) {
             if (!p.isCreative()) naMao.shrink(1);
@@ -234,7 +274,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         getLookControl().setLookAt(p);
         Rede.abrir(p, new Rede.Abrir(getId(), nome, feminino() ? "Feminino" : "Masculino",
                 personalidade(), confiancaDe(p), credor != null && credor.equals(p.getUUID()) ? divida : 0,
-                idade, estadoCivil));
+                idade, estadoCivil, movimento()));
         return InteractionResult.CONSUME;
     }
 
@@ -250,6 +290,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     }
 
     void falarPerto(ServerPlayer p, String texto) {
+        Rede.balao(this, texto);
         p.displayClientMessage(Component.literal("§e" + nome + ":§r " + texto), false);
     }
 
@@ -292,19 +333,26 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     }
 
     void esperar(ServerPlayer p) {
-        seguindo = null; esperandoCom = p.getUUID();
-        tarefaTipo = null; getNavigation().stop();
-        falarPerto(p, "Tá bom, espero aqui.");
+        seguindo = null; esperandoCom = null; esperandoAqui = true;
+        pontoEspera = blockPosition();
+        tarefaTipo = null; setTarget(null); getNavigation().stop();
+        falarPerto(p, "Tá bom, espero aqui mesmo, sem sair do lugar.");
     }
 
     void seguir(ServerPlayer p) {
-        esperandoCom = null; seguindo = p.getUUID(); tarefaTipo = null;
+        esperandoCom = null; esperandoAqui = false; seguindo = p.getUUID();
+        tarefaTipo = null; setTarget(null);
         falarPerto(p, "Pode deixar, vou atrás de você.");
     }
 
+    void andarLivre(ServerPlayer p) {
+        esperandoAqui = false; seguindo = null; esperandoCom = null;
+        falarPerto(p, "Beleza, vou andar livremente por aí.");
+    }
+
     void liberar(ServerPlayer p) {
-        if (esperandoCom != null && esperandoCom.equals(p.getUUID()) && seguindo == null)
-            esperandoCom = null;
+        // fechar o menu nao cancela esperar/seguir; so libera a pausa do menu
+        if (!esperandoAqui && seguindo == null) esperandoCom = null;
     }
 
     @Nullable @Override
@@ -394,6 +442,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         }
         if (!tarefaDoPlayer || solicitante == null) return;
         tarefaDoPlayer = false;
+        if (tipo != null && (tipo.equals("cacar") || tipo.equals("minerar")
+                || tipo.equals("madeira") || tipo.equals("plantar"))) {
+            entregarTipo = tipo; entregarDetalhe = tarefaDetalhe;
+        }
         ServerPlayer p = level() instanceof ServerLevel m ? m.getServer().getPlayerList().getPlayer(solicitante) : null;
         if (p == null) return;
         int preco = switch (tipo == null ? "" : tipo) {
@@ -415,6 +467,60 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         }
     }
 
+    private void pegarDropsPerto() {
+        for (net.minecraft.world.entity.item.ItemEntity item : level().getEntitiesOfClass(
+                net.minecraft.world.entity.item.ItemEntity.class, getBoundingBox().inflate(2.5))) {
+            if (item.hasPickUpDelay()) continue;
+            ItemStack resto = inventario.addItem(item.getItem().copy());
+            if (resto.isEmpty()) item.discard();
+            else item.setItem(resto);
+        }
+    }
+
+    private boolean itemDaEntrega(Item item) {
+        if (entregarTipo == null) return false;
+        String id = item.getDescriptionId();
+        return switch (entregarTipo) {
+            case "cacar" -> id.contains("mutton") || id.contains("wool") || id.contains("beef")
+                    || id.contains("leather") || id.contains("porkchop") || id.contains("chicken")
+                    || id.contains("feather") || id.contains("egg");
+            case "minerar" -> id.contains("coal") || id.contains("raw_iron") || id.contains("raw_gold")
+                    || id.contains("diamond") || id.contains("cobblestone") || id.contains("iron_ingot");
+            case "madeira" -> id.contains("_log");
+            case "plantar" -> id.contains("wheat") || id.contains("carrot") || id.contains("potato")
+                    || id.contains("beetroot");
+            default -> false;
+        };
+    }
+
+    private void entregarAoPlayer() {
+        if (!(level() instanceof ServerLevel m) || solicitante == null) { entregarTipo = null; return; }
+        ServerPlayer p = m.getServer().getPlayerList().getPlayer(solicitante);
+        if (p == null || p.level() != level()) return; // espera o player voltar
+        if (distanceTo(p) > 2.2) {
+            getNavigation().moveTo(p, 1.15);
+            return;
+        }
+        getNavigation().stop();
+        getLookControl().setLookAt(p);
+        int entregues = 0;
+        for (int i = 0; i < inventario.getContainerSize(); i++) {
+            ItemStack s = inventario.getItem(i);
+            if (!s.isEmpty() && itemDaEntrega(s.getItem())) {
+                net.minecraft.world.entity.item.ItemEntity drop = new net.minecraft.world.entity.item.ItemEntity(
+                        level(), getX(), getY() + 1.2, getZ(), s.copy());
+                drop.setDeltaMovement(p.position().subtract(position()).normalize().scale(0.25).add(0, 0.18, 0));
+                drop.setPickUpDelay(5);
+                level().addFreshEntity(drop);
+                entregues += s.getCount();
+                s.setCount(0);
+            }
+        }
+        entregarTipo = entregarDetalhe = null;
+        falarPerto(p, entregues > 0 ? "Pronto, trouxe tudo que você pediu. Tá aí na sua frente."
+                : "Voltei, mas não consegui trazer item dessa vez.");
+    }
+
     // ---------------- cérebro ----------------
 
     @Override public void tick() {
@@ -433,6 +539,14 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         }
         evitarPerigo();
         evitarAbismo();
+        if (esperandoAqui) {
+            getNavigation().stop();
+            setTarget(null);
+            if (pontoEspera != null && blockPosition().distSqr(pontoEspera) > 4)
+                getNavigation().moveTo(pontoEspera.getX(), pontoEspera.getY(), pontoEspera.getZ(), 0.9);
+        }
+        pegarDropsPerto();
+        if (entregarTipo != null) entregarAoPlayer();
         if (fome <= 6) comer();
         if (getTarget() != null && !getTarget().isAlive()) {
             if ("cacar".equals(tarefaTipo) && ++progresso >= meta) concluirTarefa();
@@ -604,8 +718,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             getLookControl().setLookAt(outro);
             outro.getLookControl().setLookAt(this);
             String fala = Conversa.papoEntreNpcs(this, outro);
-            for (ServerPlayer p : level().getEntitiesOfClass(ServerPlayer.class, getBoundingBox().inflate(18)))
-                falarPerto(p, fala);
+            Rede.balao(this, fala);
+            Rede.balao(outro, Conversa.papoEntreNpcs(outro, this));
             return;
         }
     }
@@ -829,6 +943,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         tag.putInt("idade", idade);
         tag.putString("estadoCivil", estadoCivil);
         tag.putBoolean("casaFeita", casaFeita);
+        tag.putBoolean("esperandoAqui", esperandoAqui);
+        if (conjuge != null) tag.putString("conjuge", conjuge);
         if (casaPos != null) tag.putLong("casaPos", casaPos.asLong());
         tag.putInt("divida", divida);
         if (credor != null) tag.putUUID("credor", credor);
@@ -853,6 +969,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         idade = tag.contains("idade") ? tag.getInt("idade") : 25;
         estadoCivil = tag.getString("estadoCivil").isEmpty() ? "Solteiro" : tag.getString("estadoCivil");
         casaFeita = tag.getBoolean("casaFeita");
+        esperandoAqui = tag.getBoolean("esperandoAqui");
+        conjuge = tag.getString("conjuge").isEmpty() ? null : tag.getString("conjuge");
         if (tag.contains("casaPos")) casaPos = BlockPos.of(tag.getLong("casaPos"));
         divida = tag.getInt("divida");
         if (tag.hasUUID("credor")) credor = tag.getUUID("credor");

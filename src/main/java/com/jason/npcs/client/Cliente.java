@@ -51,6 +51,13 @@ public class Cliente {
     private static final Map<Integer, ModifierLayer<IAnimation>> CAMADAS = new HashMap<>();
     private static final Map<Integer, String> ANIM_ATUAL = new HashMap<>();
     private static final Map<Integer, Boolean> ESPELHADO = new HashMap<>();
+    private static final Map<Integer, String> BALOES = new HashMap<>();
+    private static final Map<Integer, Long> BALAO_ATE = new HashMap<>();
+
+    public static void receberBalao(Rede.Balao m) {
+        BALOES.put(m.id(), m.texto());
+        BALAO_ATE.put(m.id(), System.currentTimeMillis() + 6000);
+    }
 
     private static ModifierLayer<IAnimation> camada(Npc npc) {
         return CAMADAS.computeIfAbsent(npc.getId(), k -> new ModifierLayer<>());
@@ -79,7 +86,7 @@ public class Cliente {
         HISTORICO.computeIfAbsent(m.id(), k -> new ArrayList<>()).add(m.nome() + ": " + m.texto());
         if (atual != null && atual.id() == m.id())
             atual = new Rede.Abrir(atual.id(), atual.nome(), atual.genero(), atual.personalidade(),
-                    m.confianca(), atual.divida(), atual.idade(), atual.estadoCivil());
+                    m.confianca(), atual.divida(), atual.idade(), atual.estadoCivil(), atual.movimento());
     }
 
     @Mod.EventBusSubscriber(modid = NpcsMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
@@ -106,7 +113,10 @@ public class Cliente {
                 if (!(e instanceof Npc npc)) continue;
                 double vel = Math.abs(npc.getX() - npc.xo) + Math.abs(npc.getZ() - npc.zo);
                 boolean combate = npc.getTarget() != null;
-                if (npc.swinging && combate) tocarAnim(npc, "bater", npc.swingTime < 2 && (npc.tickCount / 20) % 2 == 0);
+                if (npc.swinging && combate && npc.swingTime == 0) {
+                    ANIM_ATUAL.remove(npc.getId());
+                    tocarAnim(npc, "bater", (npc.tickCount / 13) % 2 == 0);
+                } else if (npc.swinging && combate) { /* golpe em andamento, nao reinicia */ }
                 else if (npc.swinging) tocarAnim(npc, "trabalhar", false);
                 else if (vel > 0.02) tocarAnim(npc, "parado", false); // andar é procedural no modelo
                 else tocarAnim(npc, "parado", false);
@@ -154,6 +164,35 @@ public class Cliente {
             super(ctx, new ModeloNpc(ctx.bakeLayer(ModelLayers.PLAYER)), 0.5F);
         }
 
+        @Override public void render(Npc npc, float yaw, float partial, PoseStack pose,
+                                     MultiBufferSource buffer, int luz) {
+            super.render(npc, yaw, partial, pose, buffer, luz);
+            String texto = BALOES.get(npc.getId());
+            if (texto == null || System.currentTimeMillis() > BALAO_ATE.getOrDefault(npc.getId(), 0L)) return;
+            var fonte = Minecraft.getInstance().font;
+            var linhas = fonte.split(Component.literal(texto), 140);
+            pose.pushPose();
+            pose.translate(0, npc.getBbHeight() + 0.55, 0);
+            pose.mulPose(Minecraft.getInstance().getEntityRenderDispatcher().cameraOrientation());
+            pose.scale(-0.02F, -0.02F, 0.02F);
+            int largura = 0;
+            for (var l : linhas) largura = Math.max(largura, fonte.width(l));
+            int altura = linhas.size() * 10;
+            var matriz = pose.last().pose();
+            var vc = buffer.getBuffer(net.minecraft.client.renderer.RenderType.textBackground());
+            vc.vertex(matriz, -largura / 2F - 4, -altura - 4, 0).color(0, 0, 0, 140).uv2(luz).endVertex();
+            vc.vertex(matriz, largura / 2F + 4, -altura - 4, 0).color(0, 0, 0, 140).uv2(luz).endVertex();
+            vc.vertex(matriz, largura / 2F + 4, 2, 0).color(0, 0, 0, 140).uv2(luz).endVertex();
+            vc.vertex(matriz, -largura / 2F - 4, 2, 0).color(0, 0, 0, 140).uv2(luz).endVertex();
+            int y = -altura;
+            for (var l : linhas) {
+                fonte.drawInBatch(l, -fonte.width(l) / 2F, y, 0xFFFFFF, false, matriz, buffer,
+                        net.minecraft.client.gui.Font.DisplayMode.NORMAL, 0, luz);
+                y += 10;
+            }
+            pose.popPose();
+        }
+
         @Override public ResourceLocation getTextureLocation(Npc npc) {
             return SKINS[Math.floorMod(npc.pele(), 12)];
         }
@@ -183,6 +222,7 @@ public class Cliente {
                 body.xRot = 0.06F * amp;
                 head.yRot += (float) Math.sin(ciclo) * 0.05F * amp;
                 head.xRot += (float) Math.abs(Math.sin(ciclo)) * 0.04F * amp;
+                copiarCamadas();
                 if (!npc.swinging) return; // andando sem bater: pernas nunca travam
             }
             ModifierLayer<IAnimation> camada = CAMADAS.get(npc.getId());
@@ -194,6 +234,16 @@ public class Cliente {
             aplicar(camada, "leftArm", leftArm);
             aplicar(camada, "rightLeg", rightLeg);
             aplicar(camada, "leftLeg", leftLeg);
+            copiarCamadas();
+        }
+
+        private void copiarCamadas() {
+            hat.copyFrom(head);
+            jacket.copyFrom(body);
+            rightSleeve.copyFrom(rightArm);
+            leftSleeve.copyFrom(leftArm);
+            rightPants.copyFrom(rightLeg);
+            leftPants.copyFrom(leftLeg);
         }
 
         private void aplicar(ModifierLayer<IAnimation> camada, String nome, ModelPart parte) {
@@ -239,8 +289,14 @@ public class Cliente {
             botao("Conversas", y, () -> Minecraft.getInstance().setScreen(new TelaConversa()));
             botao("Ações", y + 26, () -> Minecraft.getInstance().setScreen(new TelaAcoes()));
             botao("Inventário", y + 52, () -> { Rede.simples(atual.id(), 1); });
-            botao("Espere aqui", y + 78, () -> { Rede.simples(atual.id(), 2); onClose(); });
-            botao("Me siga", y + 104, () -> { Rede.simples(atual.id(), 3); onClose(); });
+            if (atual.movimento().equals("esperando"))
+                botao("Ande livremente", y + 78, () -> { Rede.simples(atual.id(), 5); onClose(); });
+            else
+                botao("Espere aqui", y + 78, () -> { Rede.simples(atual.id(), 2); onClose(); });
+            if (atual.movimento().equals("seguindo"))
+                botao("Ande livremente", y + 104, () -> { Rede.simples(atual.id(), 5); onClose(); });
+            else
+                botao("Me siga", y + 104, () -> { Rede.simples(atual.id(), 3); onClose(); });
             int extra = 130;
             if (atual.divida() > 0) {
                 botao("Pagar " + atual.divida() + " esmeraldas", y + extra,

@@ -40,6 +40,8 @@ public class NpcsMod {
             DeferredRegister.create(ForgeRegistries.MENU_TYPES, ID);
     public static final RegistryObject<MenuType<MenuEquip>> MENU_EQUIP =
             MENUS.register("equipamentos", () -> IForgeMenuType.create(MenuEquip::new));
+    public static final RegistryObject<Item> ANEL_PRATA =
+            ITENS.register("anel_prata", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final RegistryObject<Item> OVO = ITENS.register("npc_spawn_egg",
             () -> new ForgeSpawnEggItem(NPC, 0xC06040, 0x4060C0, new Item.Properties()));
 
