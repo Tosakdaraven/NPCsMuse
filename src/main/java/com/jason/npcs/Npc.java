@@ -106,6 +106,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     private BlockPos pontoEspera;
     String conjuge;
     private String entregarTipo, entregarDetalhe;
+    private static final java.util.Map<BlockPos, java.util.UUID> RESERVAS = new java.util.HashMap<>();
     final Map<UUID, Integer> confianca = new HashMap<>();
     String nome = "";
     int fome = 16;
@@ -136,7 +137,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     private void gerarIdentidade() {
         boolean feminino = random.nextBoolean();
         entityData.set(GENERO, feminino ? 0 : 1);
-        entityData.set(PELE, random.nextInt(12));
+        entityData.set(PELE, random.nextInt(6)); // 0-5 dentro do genero
         entityData.set(PERSONALIDADE, random.nextInt(PERSONALIDADES.length));
         nome = feminino ? NOMES_F[random.nextInt(NOMES_F.length)] : NOMES_M[random.nextInt(NOMES_M.length)];
         atualizarNome();
@@ -373,7 +374,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
 
     // ---------------- tarefas pedidas pelo player ----------------
 
-    void receberTarefa(ServerPlayer p, String tipo, String detalhe, BlockPos a, BlockPos b) {
+    void receberTarefa(ServerPlayer p, String tipo, String detalhe, BlockPos a, BlockPos b, int quantidade) {
         if (divida > 0 && credor != null && credor.equals(p.getUUID())) {
             falarPerto(p, "Primeiro acerta as " + divida + " esmeraldas que você me deve, aí eu trabalho de novo.");
             return;
@@ -382,13 +383,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         solicitante = p.getUUID(); tarefaDoPlayer = true;
         progresso = 0; tarefaTimer = 0; alvoBloco = null;
         filaConstrucao.clear(); filaEstados.clear();
-        meta = switch (tipo) {
-            case "plantar" -> 12;
-            case "cacar" -> 3;
-            case "minerar" -> 6;
-            case "madeira" -> 8;
-            default -> 1;
-        };
+        meta = Math.max(1, Math.min(16, quantidade));
         if (tipo.equals("construir")) prepararConstrucao(detalhe, a != null ? a : p.blockPosition());
         falarPerto(p, Conversa.aoAceitarTarefa(this, tipo, detalhe));
     }
@@ -426,6 +421,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     }
 
     private void concluirTarefa() {
+        RESERVAS.values().removeIf(u -> u.equals(getUUID()));
         String tipo = tarefaTipo;
         tarefaTipo = null; alvoBloco = null; setTarget(null);
         fabricarEQuipar();
@@ -874,11 +870,15 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         for (BlockPos pos : BlockPos.betweenClosed(centro.offset(-raio, -8, -raio), centro.offset(raio, 8, raio))) {
             if (!ehAlvo(level().getBlockState(pos))) continue;
             if (inalcançaveis.contains(pos)) continue;
+            java.util.UUID donoReserva = RESERVAS.get(pos);
+            if (donoReserva != null && !donoReserva.equals(getUUID())) continue; // outro NPC ja esta nessa arvore
             if (tarefaTipo.equals("minerar") && !exposto(pos)) continue;
             double d = pos.distSqr(blockPosition());
             if (d < dist) { dist = d; melhor = pos.immutable(); }
         }
+        if (melhor != null) RESERVAS.put(melhor, getUUID());
         if (melhor != null && getNavigation().createPath(melhor, 1) == null) {
+            RESERVAS.remove(melhor);
             inalcançaveis.add(melhor);
             return procurarAlvo(raio);
         }

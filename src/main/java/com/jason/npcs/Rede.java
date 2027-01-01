@@ -24,7 +24,7 @@ public class Rede {
     /** Cliente -> servidor: mensagem da conversa. */
     public record Falar(int id, String texto) {}
     /** Cliente -> servidor: mandar tarefa. tipo/detalhe + área selecionada (ou -1). */
-    public record Tarefa(int id, String tipo, String detalhe, BlockPos a, BlockPos b) {}
+    public record Tarefa(int id, String tipo, String detalhe, BlockPos a, BlockPos b, int quantidade) {}
     /** Cliente -> servidor: pagar dívida (0) ou abrir inventário (1). */
     public record Simples(int id, int acao) {}
     public record Balao(int id, String texto) {}
@@ -55,14 +55,16 @@ public class Rede {
         CANAL.registerMessage(3, Tarefa.class,
                 (m, b) -> { b.writeVarInt(m.id()); b.writeUtf(m.tipo()); b.writeUtf(m.detalhe());
                         b.writeBoolean(m.a() != null);
-                        if (m.a() != null) { b.writeBlockPos(m.a()); b.writeBlockPos(m.b()); } },
+                        if (m.a() != null) { b.writeBlockPos(m.a()); b.writeBlockPos(m.b()); }
+                        b.writeVarInt(m.quantidade()); },
                 b -> { int id = b.readVarInt(); String t = b.readUtf(), d = b.readUtf();
                         boolean tem = b.readBoolean();
-                        return new Tarefa(id, t, d, tem ? b.readBlockPos() : null, tem ? b.readBlockPos() : null); },
+                        BlockPos a = tem ? b.readBlockPos() : null, bb = tem ? b.readBlockPos() : null;
+                        return new Tarefa(id, t, d, a, bb, b.readVarInt()); },
                 (m, ctx) -> { ctx.get().enqueueWork(() -> {
                     ServerPlayer p = ctx.get().getSender();
                     if (p != null && p.level().getEntity(m.id()) instanceof Npc npc)
-                        npc.receberTarefa(p, m.tipo(), m.detalhe(), m.a(), m.b());
+                        npc.receberTarefa(p, m.tipo(), m.detalhe(), m.a(), m.b(), m.quantidade());
                 }); ctx.get().setPacketHandled(true); },
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
         CANAL.registerMessage(5, Balao.class,
@@ -96,8 +98,8 @@ public class Rede {
     }
 
     public static void falar(int id, String texto) { CANAL.sendToServer(new Falar(id, texto)); }
-    public static void tarefa(int id, String tipo, String detalhe, BlockPos a, BlockPos b) {
-        CANAL.sendToServer(new Tarefa(id, tipo, detalhe, a, b));
+    public static void tarefa(int id, String tipo, String detalhe, BlockPos a, BlockPos b, int quantidade) {
+        CANAL.sendToServer(new Tarefa(id, tipo, detalhe, a, b, quantidade));
     }
     public static void simples(int id, int acao) { CANAL.sendToServer(new Simples(id, acao)); }
 }

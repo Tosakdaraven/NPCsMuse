@@ -48,6 +48,7 @@ public class Cliente {
     private static String selTipo, selDetalhe;
     private static int selNpc = -1;
     private static BlockPos selPrimeiro;
+    private static int selQuantidade = 4;
     private static final Map<Integer, ModifierLayer<IAnimation>> CAMADAS = new HashMap<>();
     private static final Map<Integer, String> ANIM_ATUAL = new HashMap<>();
     private static final Map<Integer, Boolean> ESPELHADO = new HashMap<>();
@@ -112,7 +113,8 @@ public class Cliente {
             for (var e : mc.level.entitiesForRendering()) {
                 if (!(e instanceof Npc npc)) continue;
                 double vel = Math.abs(npc.getX() - npc.xo) + Math.abs(npc.getZ() - npc.zo);
-                boolean combate = npc.getTarget() != null;
+                boolean combate = npc.getTarget() != null && npc.getTarget().isAlive()
+                        && npc.distanceTo(npc.getTarget()) < 5;
                 if (npc.swinging && combate && npc.swingTime == 0) {
                     ANIM_ATUAL.remove(npc.getId());
                     tocarAnim(npc, "bater", (npc.tickCount / 13) % 2 == 0);
@@ -137,7 +139,7 @@ public class Cliente {
                 if (mc.player != null) mc.player.displayClientMessage(
                         Component.literal("§ePrimeiro canto marcado. Clique no outro canto da área."), false);
             } else {
-                Rede.tarefa(selNpc, selTipo, selDetalhe, selPrimeiro, e.getPos());
+                Rede.tarefa(selNpc, selTipo, selDetalhe, selPrimeiro, e.getPos(), selQuantidade);
                 selNpc = -1; selPrimeiro = null;
                 if (mc.player != null) mc.player.displayClientMessage(
                         Component.literal("§aÁrea selecionada! O NPC já vai trabalhar."), false);
@@ -194,7 +196,7 @@ public class Cliente {
         }
 
         @Override public ResourceLocation getTextureLocation(Npc npc) {
-            return SKINS[Math.floorMod(npc.pele(), 12)];
+            return npc.feminino() ? SKINS_F[Math.floorMod(npc.pele(), 6)] : SKINS_M[Math.floorMod(npc.pele(), 6)];
         }
     }
 
@@ -333,15 +335,27 @@ public class Cliente {
     private static class TelaEscolha extends TelaBase {
         private final String tipo;
         private final String[][] opcoes;
+        private int quantidade = 4;
         TelaEscolha(String tipo, String[][] opcoes) { this.tipo = tipo; this.opcoes = opcoes; }
         @Override protected void init() {
-            int y = height / 2 - 84;
+            int y = height / 2 - 110;
+            // quantidade ao lado, maximo 16
+            addRenderableWidget(Button.builder(Component.literal("-"), b -> {
+                quantidade = Math.max(1, quantidade - 1); rebuildWidgets();
+            }).bounds(width - 244, y, 40, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("Quantidade: " + quantidade + " / 16"), b -> {})
+                    .bounds(width - 200, y, 136, 20).build());
+            addRenderableWidget(Button.builder(Component.literal("+"), b -> {
+                quantidade = Math.min(16, quantidade + 1); rebuildWidgets();
+            }).bounds(width - 60, y, 36, 20).build());
+            y += 26;
             for (String[] op : opcoes) {
                 String detalhe = op[1];
                 botao(op[0], y, () -> {
+                    selQuantidade = quantidade;
                     if (tipo.equals("plantar") || (tipo.equals("construir") && detalhe.equals("cabana")))
                         comecarSelecao(tipo, detalhe);
-                    else { Rede.tarefa(atual.id(), tipo, detalhe, null, null); onClose(); }
+                    else { Rede.tarefa(atual.id(), tipo, detalhe, null, null, quantidade); onClose(); }
                 });
                 y += 26;
             }
