@@ -105,8 +105,10 @@ public class Cliente {
             for (var e : mc.level.entitiesForRendering()) {
                 if (!(e instanceof Npc npc)) continue;
                 double vel = Math.abs(npc.getX() - npc.xo) + Math.abs(npc.getZ() - npc.zo);
-                if (npc.swinging) tocarAnim(npc, "bater", (npc.tickCount / 12) % 2 == 0);
-                else if (vel > 0.02) tocarAnim(npc, "andar", false);
+                boolean combate = npc.getTarget() != null;
+                if (npc.swinging && combate) tocarAnim(npc, "bater", npc.swingTime < 2 && (npc.tickCount / 20) % 2 == 0);
+                else if (npc.swinging) tocarAnim(npc, "trabalhar", false);
+                else if (vel > 0.02) tocarAnim(npc, "parado", false); // andar é procedural no modelo
                 else tocarAnim(npc, "parado", false);
                 camada(npc).tick();
             }
@@ -167,7 +169,22 @@ public class Cliente {
 
         @Override public void setupAnim(Npc npc, float balanco, float qtdBalanco, float idade,
                                         float yawCabeca, float pitchCabeca) {
-            super.setupAnim(npc, balanco, 0, idade, yawCabeca, pitchCabeca);
+            super.setupAnim(npc, balanco, qtdBalanco, idade, yawCabeca, pitchCabeca);
+            // andar estilo Fresh Animations: pernas/bracos alternando, corpo e cabeca balancando
+            if (qtdBalanco > 0.05F) {
+                float ciclo = balanco * 0.6662F;
+                float amp = Math.min(1F, qtdBalanco) * 1.15F;
+                rightLeg.xRot = (float) Math.cos(ciclo) * amp;
+                leftLeg.xRot = (float) Math.cos(ciclo + Math.PI) * amp;
+                rightArm.xRot = (float) Math.cos(ciclo + Math.PI) * amp * 0.85F;
+                leftArm.xRot = (float) Math.cos(ciclo) * amp * 0.85F;
+                rightArm.zRot = 0.08F; leftArm.zRot = -0.08F;
+                body.yRot = (float) Math.sin(ciclo) * 0.09F * amp;
+                body.xRot = 0.06F * amp;
+                head.yRot += (float) Math.sin(ciclo) * 0.05F * amp;
+                head.xRot += (float) Math.abs(Math.sin(ciclo)) * 0.04F * amp;
+                if (!npc.swinging) return; // andando sem bater: pernas nunca travam
+            }
             ModifierLayer<IAnimation> camada = CAMADAS.get(npc.getId());
             if (camada == null || !camada.isActive()) return;
             camada.setupAnim(1F);

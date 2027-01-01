@@ -98,6 +98,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     private Vec3 ultimaPos;
     private int paradoTimer;
     private final java.util.Set<BlockPos> inalcançaveis = new java.util.HashSet<>();
+    private int calmaTimer = 600;
+    private int descansoTimer;
+    private int fugindoTimer;
+    private Vec3 fugirDe;
     final Map<UUID, Integer> confianca = new HashMap<>();
     String nome = "";
     int fome = 16;
@@ -117,6 +121,11 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         super(tipo, mundo);
         setPersistenceRequired();
         equipamentos.addListener(c -> sincronizarEquipamentos(false));
+        setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.LAVA, -1F);
+        setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.DANGER_FIRE, -1F);
+        setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.DAMAGE_FIRE, -1F);
+        setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.DAMAGE_OTHER, -1F);
+        setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.DANGER_OTHER, 8F);
         if (!mundo.isClientSide) gerarIdentidade();
     }
 
@@ -372,6 +381,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         String tipo = tarefaTipo;
         tarefaTipo = null; alvoBloco = null; setTarget(null);
         fabricarEQuipar();
+        if (!tarefaDoPlayer) descansoTimer = 200 + random.nextInt(400);
         if (pendenteTipo != null) {
             tarefaTipo = pendenteTipo; tarefaDetalhe = pendenteDetalhe;
             pendenteTipo = pendenteDetalhe = null;
@@ -414,6 +424,15 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             fomeTimer = 0;
             if (fome > 0) fome--;
         }
+        if (fugindoTimer > 0) {
+            fugindoTimer--;
+            if (fugirDe != null) {
+                Vec3 longe = position().add(position().subtract(fugirDe).normalize().scale(12));
+                getNavigation().moveTo(longe.x, longe.y, longe.z, 1.35);
+            }
+        }
+        evitarPerigo();
+        evitarAbismo();
         if (fome <= 6) comer();
         if (getTarget() != null && !getTarget().isAlive()) {
             if ("cacar".equals(tarefaTipo) && ++progresso >= meta) concluirTarefa();
@@ -434,8 +453,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         } else if (tarefaTipo != null) executarTarefa();
         else if (--cerebroTimer <= 0) {
             cerebroTimer = 200 + random.nextInt(300);
-            vidaPropria();
+            if (calmaTimer == 0 && descansoTimer == 0 && fugindoTimer == 0) vidaPropria();
         }
+        if (calmaTimer > 0) calmaTimer--;
+        if (descansoTimer > 0) descansoTimer--;
         if (--conversaTimer <= 0) {
             conversaTimer = 400 + random.nextInt(600);
             conversarComVizinho();
@@ -454,6 +475,43 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
                 level().playSound(null, blockPosition(), SoundEvents.GENERIC_EAT, SoundSource.NEUTRAL, 0.8F, 1);
                 return;
             }
+        }
+    }
+
+    private void evitarPerigo() {
+        BlockPos aqui = blockPosition();
+        boolean perigo = isInLava() || isOnFire()
+                || level().getBlockState(aqui).is(Blocks.CACTUS)
+                || level().getBlockState(aqui).is(Blocks.CAMPFIRE)
+                || level().getBlockState(aqui).is(Blocks.SOUL_CAMPFIRE)
+                || level().getBlockState(aqui).is(Blocks.MAGMA_BLOCK)
+                || level().getBlockState(aqui.below()).is(Blocks.CACTUS)
+                || level().getBlockState(aqui.below()).is(Blocks.CAMPFIRE);
+        if (!perigo) return;
+        setDeltaMovement(getDeltaMovement().x, 0.45, getDeltaMovement().z);
+        hasImpulse = true;
+        for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos lado = aqui.relative(dir, 2);
+            if (level().getBlockState(lado).isAir() && level().getBlockState(lado.below()).isSolid()) {
+                getNavigation().moveTo(lado.getX(), lado.getY(), lado.getZ(), 1.4);
+                return;
+            }
+        }
+    }
+
+    private void evitarAbismo() {
+        if (!onGround() || getNavigation().isDone()) return;
+        Vec3 vel = getDeltaMovement();
+        if (Math.abs(vel.x) + Math.abs(vel.z) < 0.01) return;
+        BlockPos frente = BlockPos.containing(position().add(vel.x * 3, 0, vel.z * 3));
+        boolean chao = false;
+        for (int dy = 0; dy >= -2; dy--)
+            if (level().getBlockState(frente.offset(0, dy - 1, 0)).isSolid()) { chao = true; break; }
+        if (!chao && level().getBlockState(frente).isAir()) {
+            getNavigation().stop();
+            if (alvoBloco != null) { inalcançaveis.add(alvoBloco); alvoBloco = null; }
+            Vec3 tras = position().subtract(vel.x * 6, 0, vel.z * 6);
+            getNavigation().moveTo(tras.x, tras.y, tras.z, 0.9);
         }
     }
 
@@ -743,6 +801,10 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
 
     @Override public boolean hurt(DamageSource fonte, float qtd) {
         boolean ok = super.hurt(fonte, qtd);
+        if (ok && !level().isClientSide && fonte.getEntity() instanceof LivingEntity agressor
+                && !(agressor instanceof Player) && getHealth() < 10) {
+            fugindoTimer = 100; fugirDe = agressor.position(); tarefaTipo = null; setTarget(null);
+        }
         if (ok && fonte.getEntity() instanceof ServerPlayer p) ganharConfianca(p, -8);
         return ok;
     }

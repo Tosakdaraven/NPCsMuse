@@ -15,13 +15,37 @@ public class Conversa {
     private static String escolher(String... opcoes) { return opcoes[R.nextInt(opcoes.length)]; }
 
     private static String tom(Npc npc, String base) {
+        if (R.nextDouble() > 0.35) return base; // sem repetir bordao toda hora
         return switch (npc.personalidade()) {
-            case "alegre" -> base + escolher(" Que dia bom, né?", " Adoro quando você aparece!", " Haha, sério mesmo!");
+            case "alegre" -> base + escolher(" Que dia bom, né?", " Adoro quando você aparece!");
             case "timida" -> escolher("E-eu... ", "Ah, hmm... ") + base;
-            case "corajosa" -> base + escolher(" E se aparecer monstro, eu dou conta.", " Sem medo de nada por aqui.");
+            case "corajosa" -> base + escolher(" E se aparecer monstro, eu dou conta.", " Pode vir que eu aguento.");
             case "gananciosa" -> base + escolher(" Falando nisso, esmeraldas são sempre bem-vindas...", " Tudo tem seu preço, sabe?");
             case "gentil" -> base + escolher(" Se precisar de algo, é só pedir.", " Cuide-se, tá?");
-            default -> base + escolher(" Enfim...", " Que surpresa você por aqui, hein.", " Tá, tá, continua...");
+            default -> base + escolher(" Enfim...", " Tá, tá, continua...");
+        };
+    }
+
+    /** Sentidos: o que o NPC ve, ouve e sente agora. */
+    private static String sentidos(Npc npc) {
+        var perto = npc.level().getEntities(npc, npc.getBoundingBox().inflate(16));
+        long animais = perto.stream().filter(e -> e instanceof net.minecraft.world.entity.animal.Animal).count();
+        long monstros = perto.stream().filter(e -> e instanceof net.minecraft.world.entity.monster.Monster).count();
+        long pessoas = perto.stream().filter(e -> e instanceof Npc).count();
+        String bioma = npc.level().getBiome(npc.blockPosition()).unwrapKey()
+                .map(k -> k.location().getPath()).orElse("desconhecido");
+        if (monstros > 0) return "Consigo ouvir " + monstros + " monstro(s) por perto, tô de olho.";
+        if (npc.level().isThundering()) return "Essa trovoada tá me deixando tensa, o céu tá bravo hoje.";
+        if (npc.level().isRaining()) return "O cheiro de terra molhada tá forte com essa chuva.";
+        if (animais > 0) return "Tem " + animais + " animal(is) pastando aqui perto, dá pra ouvir eles.";
+        if (pessoas > 0) return "Tem mais " + pessoas + " pessoa(s) da vila aqui por perto.";
+        return switch (bioma) {
+            case "plains", "sunflower_plains" -> "Essa planície aberta me dá uma paz, dá pra ver longe.";
+            case "forest", "birch_forest", "dark_forest" -> "O cheiro das árvores aqui é bom, mas a sombra esconde coisa.";
+            case "desert" -> "Esse calor do deserto seca a garganta rapidinho.";
+            case "snowy_plains", "snowy_taiga" -> "Tá um frio de rachar aqui, preciso de fogueira logo.";
+            case "beach", "ocean", "river" -> "O barulho da água aqui perto acalma qualquer um.";
+            default -> "O lugar aqui tem um cheiro próprio, já me acostumei.";
         };
     }
 
@@ -128,10 +152,16 @@ public class Conversa {
             return tom(npc, escolher("Boa pergunta... acho que sim, mas não tenho certeza.",
                     "Hmm, nunca parei pra pensar nisso. " + observacao(npc, p),
                     "Depende do dia. Hoje? " + observacao(npc, p)));
-        return tom(npc, escolher("Entendi... " + observacao(npc, p),
-                "Interessante. Me conta mais disso.",
-                "Aham. " + observacao(npc, p),
-                "Sei como é. Por aqui as coisas andam assim também."));
+        if (t.endsWith("?") || contem(t, "onde", "quando", "quem", "qual", "voce gosta", "você gosta", "acha que")) {
+            return tom(npc, escolher(
+                "Boa pergunta, " + jogador + ". Do que eu vivo aqui, acho que sim. " + sentidos(npc),
+                "Hmm, nunca tinha pensado nisso desse jeito. " + observacao(npc, p) + " E você, o que acha?",
+                "Se eu tivesse que apostar, diria que depende do dia. Hoje, " + sentidos(npc).toLowerCase()));
+        }
+        return tom(npc, escolher(
+            "Entendi, " + jogador + ". " + sentidos(npc) + " Me conta mais disso.",
+            "Faz sentido. " + observacao(npc, p),
+            "Sei como é. " + sentidos(npc)));
     }
 
     private static String explicarUltima(Npc npc) {
