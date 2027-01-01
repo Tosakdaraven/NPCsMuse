@@ -1,0 +1,21 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+[[mods]]
+modId="npcs"
+version="1.0.0"
+displayName="NPCs Vivos"
+authors="Jason"
+description="NPCs com nome, genero, personalidade, conversa, tarefas, cobranca e confianca."
+[[dependencies.npcs]]
+modId="forge"
+mandatory=true
+versionRange="[47,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.npcs]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+ordering="AFTER"
+side="BOTH"

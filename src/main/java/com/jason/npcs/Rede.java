@@ -1,0 +1,85 @@
+package com.jason.npcs;
+
+import com.jason.npcs.client.Cliente;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.network.NetworkDirection;
+import net.minecraftforge.network.NetworkRegistry;
+import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.network.simple.SimpleChannel;
+
+import java.util.Optional;
+
+public class Rede {
+    private static final SimpleChannel CANAL = NetworkRegistry.newSimpleChannel(
+            new ResourceLocation(NpcsMod.ID, "rede"), () -> "1", "1"::equals, "1"::equals);
+
+    /** Servidor -> cliente: abrir o menu do NPC. */
+    public record Abrir(int id, String nome, String genero, String personalidade, int confianca, int divida) {}
+    /** Servidor -> cliente: resposta da conversa. */
+    public record Resposta(int id, String nome, String texto, int confianca) {}
+    /** Cliente -> servidor: mensagem da conversa. */
+    public record Falar(int id, String texto) {}
+    /** Cliente -> servidor: mandar tarefa. tipo/detalhe + área selecionada (ou -1). */
+    public record Tarefa(int id, String tipo, String detalhe, BlockPos a, BlockPos b) {}
+    /** Cliente -> servidor: pagar dívida (0) ou abrir inventário (1). */
+    public record Simples(int id, int acao) {}
+
+    static void registrar() {
+        CANAL.registerMessage(0, Abrir.class,
+                (m, b) -> { b.writeVarInt(m.id()); b.writeUtf(m.nome()); b.writeUtf(m.genero());
+                        b.writeUtf(m.personalidade()); b.writeVarInt(m.confianca()); b.writeVarInt(m.divida()); },
+                b -> new Abrir(b.readVarInt(), b.readUtf(), b.readUtf(), b.readUtf(), b.readVarInt(), b.readVarInt()),
+                (m, ctx) -> { ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> Cliente.abrirMenu(m))); ctx.get().setPacketHandled(true); },
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CANAL.registerMessage(1, Resposta.class,
+                (m, b) -> { b.writeVarInt(m.id()); b.writeUtf(m.nome()); b.writeUtf(m.texto()); b.writeVarInt(m.confianca()); },
+                b -> new Resposta(b.readVarInt(), b.readUtf(), b.readUtf(), b.readVarInt()),
+                (m, ctx) -> { ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> Cliente.resposta(m))); ctx.get().setPacketHandled(true); },
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CANAL.registerMessage(2, Falar.class,
+                (m, b) -> { b.writeVarInt(m.id()); b.writeUtf(m.texto(), 256); },
+                b -> new Falar(b.readVarInt(), b.readUtf(256)),
+                (m, ctx) -> { ctx.get().enqueueWork(() -> {
+                    ServerPlayer p = ctx.get().getSender();
+                    if (p != null && p.level().getEntity(m.id()) instanceof Npc npc) npc.conversar(p, m.texto());
+                }); ctx.get().setPacketHandled(true); },
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        CANAL.registerMessage(3, Tarefa.class,
+                (m, b) -> { b.writeVarInt(m.id()); b.writeUtf(m.tipo()); b.writeUtf(m.detalhe());
+                        b.writeBoolean(m.a() != null);
+                        if (m.a() != null) { b.writeBlockPos(m.a()); b.writeBlockPos(m.b()); } },
+                b -> { int id = b.readVarInt(); String t = b.readUtf(), d = b.readUtf();
+                        boolean tem = b.readBoolean();
+                        return new Tarefa(id, t, d, tem ? b.readBlockPos() : null, tem ? b.readBlockPos() : null); },
+                (m, ctx) -> { ctx.get().enqueueWork(() -> {
+                    ServerPlayer p = ctx.get().getSender();
+                    if (p != null && p.level().getEntity(m.id()) instanceof Npc npc)
+                        npc.receberTarefa(p, m.tipo(), m.detalhe(), m.a(), m.b());
+                }); ctx.get().setPacketHandled(true); },
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        CANAL.registerMessage(4, Simples.class,
+                (m, b) -> { b.writeVarInt(m.id()); b.writeByte(m.acao()); },
+                b -> new Simples(b.readVarInt(), b.readByte()),
+                (m, ctx) -> { ctx.get().enqueueWork(() -> {
+                    ServerPlayer p = ctx.get().getSender();
+                    if (p != null && p.level().getEntity(m.id()) instanceof Npc npc) {
+                        if (m.acao() == 0) npc.pagar(p); else npc.abrirInventario(p);
+                    }
+                }); ctx.get().setPacketHandled(true); },
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+    }
+
+    static void abrir(ServerPlayer p, Abrir m) { CANAL.send(PacketDistributor.PLAYER.with(() -> p), m); }
+    static void responder(ServerPlayer p, Resposta m) { CANAL.send(PacketDistributor.PLAYER.with(() -> p), m); }
+    public static void falar(int id, String texto) { CANAL.sendToServer(new Falar(id, texto)); }
+    public static void tarefa(int id, String tipo, String detalhe, BlockPos a, BlockPos b) {
+        CANAL.sendToServer(new Tarefa(id, tipo, detalhe, a, b));
+    }
+    public static void simples(int id, int acao) { CANAL.sendToServer(new Simples(id, acao)); }
+}

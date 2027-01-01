@@ -1,0 +1,635 @@
+package com.jason.npcs;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.Container;
+import net.minecraft.world.DifficultyInstance;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.SpawnGroupData;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.FloatGoal;
+import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
+import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
+import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.goal.RangedBowAttackGoal;
+import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
+import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
+import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.animal.Chicken;
+import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.entity.animal.Sheep;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Arrow;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.ServerLevelAccessor;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.network.NetworkHooks;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+public class Npc extends PathfinderMob implements net.minecraft.world.entity.RangedAttackMob, MenuProvider {
+    private static final EntityDataAccessor<Integer> GENERO =
+            SynchedEntityData.defineId(Npc.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> PELE =
+            SynchedEntityData.defineId(Npc.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> PERSONALIDADE =
+            SynchedEntityData.defineId(Npc.class, EntityDataSerializers.INT);
+
+    static final String[] NOMES_F = {"Ana", "Beatriz", "Clara", "Diana", "Elisa", "Fernanda", "Gabi", "Helena",
+            "Isabela", "Julia", "Larissa", "Mariana", "Natalia", "Olivia", "Paula", "Rafaela", "Sofia", "Valentina"};
+    static final String[] NOMES_M = {"Andre", "Bruno", "Caio", "Diego", "Enzo", "Felipe", "Gabriel", "Henrique",
+            "Igor", "Joao", "Kaique", "Lucas", "Mateus", "Nicolas", "Otavio", "Pedro", "Rafael", "Thiago"};
+    static final String[] PERSONALIDADES = {"alegre", "timida", "corajosa", "gananciosa", "gentil", "sarcastica"};
+
+    final SimpleContainer inventario = new SimpleContainer(27);
+    final Map<UUID, Integer> confianca = new HashMap<>();
+    String nome = "";
+    int fome = 16;
+    int divida;
+    UUID credor;
+    // tarefa atual
+    String tarefaTipo, tarefaDetalhe;
+    BlockPos areaA, areaB, alvoBloco;
+    UUID solicitante;
+    int tarefaTimer, progresso, meta;
+    boolean tarefaDoPlayer;
+    private int cerebroTimer, fomeTimer, conversaTimer;
+    private final List<BlockPos> filaConstrucao = new ArrayList<>();
+    private final List<BlockState> filaEstados = new ArrayList<>();
+
+    public Npc(EntityType<? extends PathfinderMob> tipo, Level mundo) {
+        super(tipo, mundo);
+        setPersistenceRequired();
+        if (!mundo.isClientSide) gerarIdentidade();
+    }
+
+    private void gerarIdentidade() {
+        boolean feminino = random.nextBoolean();
+        entityData.set(GENERO, feminino ? 0 : 1);
+        entityData.set(PELE, random.nextInt(12));
+        entityData.set(PERSONALIDADE, random.nextInt(PERSONALIDADES.length));
+        nome = feminino ? NOMES_F[random.nextInt(NOMES_F.length)] : NOMES_M[random.nextInt(NOMES_M.length)];
+        atualizarNome();
+        // pertences e equipamento inicial
+        inventario.addItem(new ItemStack(Items.BREAD, 2 + random.nextInt(3)));
+        inventario.addItem(new ItemStack(Items.APPLE, 1 + random.nextInt(3)));
+        inventario.addItem(new ItemStack(Items.WHEAT_SEEDS, 4 + random.nextInt(8)));
+        inventario.addItem(new ItemStack(Items.TORCH, 2 + random.nextInt(4)));
+        double r = random.nextDouble();
+        if (r < 0.35) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+        else if (r < 0.55) { setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+            inventario.addItem(new ItemStack(Items.ARROW, 24)); }
+        else if (r < 0.75) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_AXE));
+        if (random.nextDouble() < 0.4) setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        if (random.nextDouble() < 0.45) {
+            setItemSlot(EquipmentSlot.CHEST, new ItemStack(random.nextBoolean() ? Items.LEATHER_CHESTPLATE : Items.IRON_CHESTPLATE));
+            setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.LEATHER_LEGGINGS));
+            setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.LEATHER_BOOTS));
+        }
+        for (EquipmentSlot s : EquipmentSlot.values()) setDropChance(s, 0.1F);
+    }
+
+    private void atualizarNome() {
+        setCustomName(Component.literal(nome + (feminino() ? " ♀" : " ♂")));
+        setCustomNameVisible(true);
+    }
+
+    public boolean feminino() { return entityData.get(GENERO) == 0; }
+    public int pele() { return entityData.get(PELE); }
+    public String personalidade() { return PERSONALIDADES[entityData.get(PERSONALIDADE)]; }
+    int confiancaDe(Player p) { return confianca.getOrDefault(p.getUUID(), 0); }
+    void ganharConfianca(Player p, int qtd) {
+        confianca.merge(p.getUUID(), qtd, (a, b) -> Math.max(-50, Math.min(100, a + b)));
+    }
+
+    @Override protected void defineSynchedData() {
+        super.defineSynchedData();
+        entityData.define(GENERO, 0);
+        entityData.define(PELE, 0);
+        entityData.define(PERSONALIDADE, 0);
+    }
+
+    public static AttributeSupplier.Builder atributos() {
+        return Mob.createMobAttributes()
+                .add(Attributes.MAX_HEALTH, 20)
+                .add(Attributes.MOVEMENT_SPEED, 0.32)
+                .add(Attributes.ATTACK_DAMAGE, 4)
+                .add(Attributes.FOLLOW_RANGE, 40);
+    }
+
+    public static boolean podeNascer(EntityType<Npc> tipo, LevelAccessor mundo, MobSpawnType motivo,
+                                     BlockPos pos, net.minecraft.util.RandomSource r) {
+        return mundo.getBlockState(pos.below()).isSolid() && mundo.getRawBrightness(pos, 0) > 7;
+    }
+
+    @Override public SpawnGroupData finalizeSpawn(ServerLevelAccessor mundo, DifficultyInstance dif,
+                                                  MobSpawnType motivo, @Nullable SpawnGroupData dados,
+                                                  @Nullable CompoundTag tag) {
+        if (nome.isEmpty()) gerarIdentidade();
+        return super.finalizeSpawn(mundo, dif, motivo, dados, tag);
+    }
+
+    @Override protected void registerGoals() {
+        goalSelector.addGoal(0, new FloatGoal(this));
+        goalSelector.addGoal(2, new RangedBowAttackGoal<>(this, 1.0, 20, 16F) {
+            @Override public boolean canUse() {
+                return getMainHandItem().is(Items.BOW) && super.canUse();
+            }
+        });
+        goalSelector.addGoal(3, new MeleeAttackGoal(this, 1.15, true) {
+            @Override public boolean canUse() {
+                return !getMainHandItem().is(Items.BOW) && super.canUse();
+            }
+        });
+        goalSelector.addGoal(6, new WaterAvoidingRandomStrollGoal(this, 0.75));
+        goalSelector.addGoal(7, new LookAtPlayerGoal(this, Player.class, 8));
+        goalSelector.addGoal(8, new RandomLookAroundGoal(this));
+        targetSelector.addGoal(1, new HurtByTargetGoal(this));
+        targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Monster.class, true));
+    }
+
+    @Override public void performRangedAttack(LivingEntity alvo, float forca) {
+        Arrow flecha = new Arrow(level(), this);
+        double dx = alvo.getX() - getX(), dy = alvo.getY(0.6) - flecha.getY(), dz = alvo.getZ() - getZ();
+        double dist = Math.sqrt(dx * dx + dz * dz);
+        flecha.shoot(dx, dy + dist * 0.2, dz, 1.6F, 8);
+        level().playSound(null, blockPosition(), SoundEvents.ARROW_SHOOT, SoundSource.NEUTRAL, 1, 1);
+        level().addFreshEntity(flecha);
+    }
+
+    @Override public InteractionResult mobInteract(Player jogador, InteractionHand mao) {
+        if (level().isClientSide) return InteractionResult.SUCCESS;
+        if (!(jogador instanceof ServerPlayer p)) return InteractionResult.PASS;
+        ItemStack naMao = p.getItemInHand(mao);
+        int presente = valorPresente(naMao.getItem());
+        if (presente > 0 && mao == InteractionHand.MAIN_HAND) {
+            if (!p.isCreative()) naMao.shrink(1);
+            inventario.addItem(new ItemStack(naMao.getItem()));
+            ganharConfianca(p, presente);
+            falarPerto(p, Conversa.agradecer(this, naMao.getItem()));
+            level().playSound(null, blockPosition(), SoundEvents.VILLAGER_YES, SoundSource.NEUTRAL, 1, 1.1F);
+            return InteractionResult.CONSUME;
+        }
+        getLookControl().setLookAt(p);
+        Rede.abrir(p, new Rede.Abrir(getId(), nome, feminino() ? "Feminino" : "Masculino",
+                personalidade(), confiancaDe(p), credor != null && credor.equals(p.getUUID()) ? divida : 0));
+        return InteractionResult.CONSUME;
+    }
+
+    private int valorPresente(Item item) {
+        if (item == Items.APPLE) return 3;
+        if (item == Items.GOLDEN_APPLE) return 12;
+        if (item == Items.EMERALD) return 5;
+        if (item == Items.IRON_INGOT) return 4;
+        if (item == Items.GOLD_INGOT) return 6;
+        if (item == Items.DIAMOND) return 15;
+        if (item == Items.BREAD || item == Items.COOKED_BEEF) return 2;
+        return 0;
+    }
+
+    void falarPerto(ServerPlayer p, String texto) {
+        p.displayClientMessage(Component.literal("§e" + nome + ":§r " + texto), false);
+    }
+
+    void conversar(ServerPlayer p, String texto) {
+        getLookControl().setLookAt(p);
+        String resposta = Conversa.responder(this, p, texto);
+        ganharConfianca(p, 1);
+        Rede.responder(p, new Rede.Resposta(getId(), nome, resposta, confiancaDe(p)));
+    }
+
+    void pagar(ServerPlayer p) {
+        if (divida <= 0 || credor == null || !credor.equals(p.getUUID())) {
+            falarPerto(p, "Você não me deve nada, relaxa.");
+            return;
+        }
+        int tem = 0;
+        for (ItemStack s : p.getInventory().items) if (s.is(Items.EMERALD)) tem += s.getCount();
+        if (!p.isCreative() && tem < divida) {
+            falarPerto(p, "Faltam esmeraldas... são " + divida + ", você tem " + tem + ".");
+            return;
+        }
+        int falta = divida;
+        if (!p.isCreative()) for (ItemStack s : p.getInventory().items) {
+            if (falta <= 0) break;
+            if (s.is(Items.EMERALD)) { int tira = Math.min(falta, s.getCount()); s.shrink(tira); falta -= tira; }
+        }
+        inventario.addItem(new ItemStack(Items.EMERALD, divida));
+        divida = 0; credor = null;
+        ganharConfianca(p, 6);
+        falarPerto(p, Conversa.aoReceberPagamento(this));
+    }
+
+    void abrirInventario(ServerPlayer p) {
+        if (!p.isCreative() && confiancaDe(p) < 30) {
+            falarPerto(p, "Ainda não confio em você pra mexer nas minhas coisas. Confiança: "
+                    + confiancaDe(p) + "/30.");
+            return;
+        }
+        NetworkHooks.openScreen(p, this);
+    }
+
+    @Override public Component getDisplayName() { return Component.literal("Mochila de " + nome); }
+
+    @Nullable @Override
+    public AbstractContainerMenu createMenu(int id, Inventory inv, Player jogador) {
+        return ChestMenu.threeRows(id, inv, inventario);
+    }
+
+    // ---------------- tarefas pedidas pelo player ----------------
+
+    void receberTarefa(ServerPlayer p, String tipo, String detalhe, BlockPos a, BlockPos b) {
+        if (divida > 0 && credor != null && credor.equals(p.getUUID())) {
+            falarPerto(p, "Primeiro acerta as " + divida + " esmeraldas que você me deve, aí eu trabalho de novo.");
+            return;
+        }
+        tarefaTipo = tipo; tarefaDetalhe = detalhe; areaA = a; areaB = b;
+        solicitante = p.getUUID(); tarefaDoPlayer = true;
+        progresso = 0; tarefaTimer = 0; alvoBloco = null;
+        filaConstrucao.clear(); filaEstados.clear();
+        meta = switch (tipo) {
+            case "plantar" -> 12;
+            case "cacar" -> 3;
+            case "minerar" -> 6;
+            case "madeira" -> 8;
+            default -> 1;
+        };
+        if (tipo.equals("construir")) prepararConstrucao(detalhe, a != null ? a : p.blockPosition());
+        falarPerto(p, Conversa.aoAceitarTarefa(this, tipo, detalhe));
+    }
+
+    private void prepararConstrucao(String detalhe, BlockPos base) {
+        int x = base.getX(), y = base.getY(), z = base.getZ();
+        if (detalhe.equals("acampamento")) {
+            addBloco(new BlockPos(x, y, z), Blocks.CAMPFIRE.defaultBlockState()
+                    .setValue(CampfireBlock.LIT, true));
+            addBloco(new BlockPos(x + 2, y, z), Blocks.OAK_LOG.defaultBlockState());
+            addBloco(new BlockPos(x - 2, y, z), Blocks.OAK_LOG.defaultBlockState());
+            addBloco(new BlockPos(x, y, z + 2), Blocks.OAK_LOG.defaultBlockState());
+            addBloco(new BlockPos(x + 1, y, z + 1), Blocks.TORCH.defaultBlockState());
+        } else { // cabana 5x5
+            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+                boolean borda = Math.abs(dx) == 2 || Math.abs(dz) == 2;
+                addBloco(new BlockPos(x + dx, y - 1, z + dz), Blocks.OAK_PLANKS.defaultBlockState());
+                if (borda) for (int dy = 0; dy < 3; dy++) {
+                    if (dx == 0 && dz == 2 && dy < 2) continue; // porta
+                    addBloco(new BlockPos(x + dx, y + dy, z + dz),
+                            (dy == 1 && (Math.abs(dx) == 2) != (Math.abs(dz) == 2))
+                                    ? Blocks.GLASS.defaultBlockState() : Blocks.OAK_PLANKS.defaultBlockState());
+                }
+                addBloco(new BlockPos(x + dx, y + 3, z + dz), Blocks.OAK_PLANKS.defaultBlockState());
+            }
+            addBloco(new BlockPos(x, y + 2, z), Blocks.TORCH.defaultBlockState());
+            addBloco(new BlockPos(x + 1, y, z - 1), Blocks.CRAFTING_TABLE.defaultBlockState());
+        }
+        meta = filaConstrucao.size();
+    }
+
+    private void addBloco(BlockPos pos, BlockState estado) {
+        filaConstrucao.add(pos); filaEstados.add(estado);
+    }
+
+    private void concluirTarefa() {
+        String tipo = tarefaTipo;
+        tarefaTipo = null; alvoBloco = null; setTarget(null);
+        if (!tarefaDoPlayer || solicitante == null) return;
+        tarefaDoPlayer = false;
+        ServerPlayer p = level() instanceof ServerLevel m ? m.getServer().getPlayerList().getPlayer(solicitante) : null;
+        if (p == null) return;
+        int preco = switch (tipo == null ? "" : tipo) {
+            case "plantar" -> 3;
+            case "cacar" -> 4;
+            case "minerar" -> 6;
+            case "madeira" -> 3;
+            case "construir" -> 10;
+            default -> 2;
+        };
+        boolean gratis = confiancaDe(p) >= 60 || (personalidade().equals("gentil") && random.nextBoolean());
+        if (personalidade().equals("gananciosa")) preco += 3;
+        if (gratis) {
+            ganharConfianca(p, 2);
+            falarPerto(p, "Prontinho! Pra você eu não cobro dessa vez.");
+        } else {
+            divida = preco; credor = p.getUUID();
+            falarPerto(p, "Trabalho feito! São " + preco + " esmeraldas. É só falar comigo e clicar em Pagar.");
+        }
+    }
+
+    // ---------------- cérebro ----------------
+
+    @Override public void tick() {
+        super.tick();
+        if (level().isClientSide) return;
+        if (++fomeTimer >= 1200) { // 1 min
+            fomeTimer = 0;
+            if (fome > 0) fome--;
+        }
+        if (fome <= 6) comer();
+        if (getTarget() != null && !getTarget().isAlive()) {
+            if ("cacar".equals(tarefaTipo) && ++progresso >= meta) concluirTarefa();
+            setTarget(null);
+        }
+        if (tarefaTipo != null) executarTarefa();
+        else if (--cerebroTimer <= 0) {
+            cerebroTimer = 200 + random.nextInt(300);
+            vidaPropria();
+        }
+        if (--conversaTimer <= 0) {
+            conversaTimer = 400 + random.nextInt(600);
+            conversarComVizinho();
+        }
+    }
+
+    private void comer() {
+        for (int i = 0; i < inventario.getContainerSize(); i++) {
+            ItemStack s = inventario.getItem(i);
+            if (s.is(Items.BREAD) || s.is(Items.APPLE) || s.is(Items.COOKED_BEEF)
+                    || s.is(Items.COOKED_PORKCHOP) || s.is(Items.COOKED_CHICKEN) || s.is(Items.BAKED_POTATO)) {
+                s.shrink(1);
+                fome = Math.min(20, fome + 8);
+                heal(4);
+                swing(InteractionHand.MAIN_HAND);
+                level().playSound(null, blockPosition(), SoundEvents.GENERIC_EAT, SoundSource.NEUTRAL, 0.8F, 1);
+                return;
+            }
+        }
+    }
+
+    private void vidaPropria() {
+        long hora = level().getDayTime() % 24000;
+        double r = random.nextDouble();
+        if (hora > 12500 && hora < 23000 && r < 0.5) { // noite: acampamento
+            tarefaTipo = "construir"; tarefaDetalhe = "acampamento"; tarefaDoPlayer = false;
+            progresso = 0; prepararConstrucao("acampamento", blockPosition());
+        } else if (r < 0.2) comecarSozinho("madeira", "carvalho");
+        else if (r < 0.35) comecarSozinho("minerar", "carvao");
+        else if (r < 0.5) comecarSozinho("plantar", "trigo");
+        else if (r < 0.62) comecarSozinho("cacar", "porco");
+        else if (r < 0.72) { // pular igual player, de brincadeira
+            setDeltaMovement(getDeltaMovement().x, 0.42, getDeltaMovement().z);
+            hasImpulse = true;
+        }
+    }
+
+    private void comecarSozinho(String tipo, String detalhe) {
+        tarefaTipo = tipo; tarefaDetalhe = detalhe; tarefaDoPlayer = false;
+        progresso = 0; meta = 4; alvoBloco = null; areaA = areaB = null;
+    }
+
+    private void conversarComVizinho() {
+        for (Npc outro : level().getEntitiesOfClass(Npc.class, getBoundingBox().inflate(10))) {
+            if (outro == this) continue;
+            getLookControl().setLookAt(outro);
+            outro.getLookControl().setLookAt(this);
+            String fala = Conversa.papoEntreNpcs(this, outro);
+            for (ServerPlayer p : level().getEntitiesOfClass(ServerPlayer.class, getBoundingBox().inflate(18)))
+                falarPerto(p, fala);
+            return;
+        }
+    }
+
+    private void executarTarefa() {
+        if (--tarefaTimer > 0) return;
+        tarefaTimer = 10;
+        switch (tarefaTipo) {
+            case "plantar" -> plantar();
+            case "construir" -> construir();
+            case "cacar" -> cacar();
+            case "minerar", "madeira" -> coletarBloco();
+            default -> concluirTarefa();
+        }
+    }
+
+    private boolean irAte(BlockPos pos, double perto) {
+        getLookControl().setLookAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+        if (distanceToSqr(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5) <= perto * perto) {
+            getNavigation().stop();
+            return true;
+        }
+        getNavigation().moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 1.0);
+        return false;
+    }
+
+    private void plantar() {
+        if (alvoBloco == null || !level().getBlockState(alvoBloco).is(Blocks.FARMLAND)
+                || !level().getBlockState(alvoBloco.above()).isAir()) {
+            alvoBloco = procurarBloco(Blocks.FARMLAND, 24, true);
+            if (alvoBloco == null) { desistir("Não achei terra arada pronta pra plantar por perto."); return; }
+        }
+        if (!irAte(alvoBloco, 2.2)) return;
+        swing(InteractionHand.MAIN_HAND);
+        BlockState cultura = switch (tarefaDetalhe) {
+            case "cenoura" -> Blocks.CARROTS.defaultBlockState();
+            case "batata" -> Blocks.POTATOES.defaultBlockState();
+            case "beterraba" -> Blocks.BEETROOTS.defaultBlockState();
+            default -> Blocks.WHEAT.defaultBlockState();
+        };
+        level().setBlock(alvoBloco.above(), cultura, 3);
+        alvoBloco = null;
+        if (++progresso >= meta) concluirTarefa();
+    }
+
+    private void construir() {
+        if (filaConstrucao.isEmpty()) { concluirTarefa(); return; }
+        BlockPos pos = filaConstrucao.get(0);
+        if (!irAte(pos, 3.2)) return;
+        swing(InteractionHand.MAIN_HAND);
+        BlockState atual = level().getBlockState(pos);
+        if (atual.isAir() || atual.canBeReplaced()) level().setBlock(pos, filaEstados.get(0), 3);
+        filaConstrucao.remove(0); filaEstados.remove(0);
+        progresso++;
+        if (filaConstrucao.isEmpty()) concluirTarefa();
+    }
+
+    private void cacar() {
+        if (getTarget() != null && getTarget().isAlive()) return;
+        Class<? extends Animal> classe = switch (tarefaDetalhe) {
+            case "vaca" -> Cow.class;
+            case "galinha" -> Chicken.class;
+            case "ovelha" -> Sheep.class;
+            default -> Pig.class;
+        };
+        Animal presa = null; double melhor = 1e9;
+        for (Animal a : level().getEntitiesOfClass(classe, getBoundingBox().inflate(40))) {
+            double d = distanceToSqr(a);
+            if (d < melhor) { melhor = d; presa = a; }
+        }
+        if (presa == null) { desistir("Não achei nenhum " + tarefaDetalhe + " por aqui."); return; }
+        setTarget(presa);
+    }
+
+    private void coletarBloco() {
+        if (alvoBloco == null || !ehAlvo(level().getBlockState(alvoBloco))) {
+            alvoBloco = procurarAlvo(28);
+            if (alvoBloco == null) { desistir("Não achei " + tarefaDetalhe + " por perto pra coletar."); return; }
+        }
+        if (!irAte(alvoBloco, 2.4)) return;
+        swing(InteractionHand.MAIN_HAND);
+        tarefaTimer = 16;
+        if (level() instanceof ServerLevel m) {
+            BlockState estado = m.getBlockState(alvoBloco);
+            for (ItemStack drop : Block.getDrops(estado, m, alvoBloco, null, this, getMainHandItem()))
+                inventario.addItem(drop);
+            m.destroyBlock(alvoBloco, false, this);
+        }
+        alvoBloco = null;
+        if (++progresso >= meta) concluirTarefa();
+    }
+
+    private boolean ehAlvo(BlockState e) {
+        if (tarefaTipo.equals("madeira")) {
+            return switch (tarefaDetalhe) {
+                case "pinheiro" -> e.is(Blocks.SPRUCE_LOG);
+                case "betula" -> e.is(Blocks.BIRCH_LOG);
+                case "selva" -> e.is(Blocks.JUNGLE_LOG);
+                default -> e.is(Blocks.OAK_LOG);
+            };
+        }
+        return switch (tarefaDetalhe) {
+            case "ferro" -> e.is(Blocks.IRON_ORE) || e.is(Blocks.DEEPSLATE_IRON_ORE);
+            case "ouro" -> e.is(Blocks.GOLD_ORE) || e.is(Blocks.DEEPSLATE_GOLD_ORE);
+            case "diamante" -> e.is(Blocks.DIAMOND_ORE) || e.is(Blocks.DEEPSLATE_DIAMOND_ORE);
+            case "pedra" -> e.is(Blocks.STONE);
+            default -> e.is(Blocks.COAL_ORE) || e.is(Blocks.DEEPSLATE_COAL_ORE);
+        };
+    }
+
+    private BlockPos procurarAlvo(int raio) {
+        BlockPos melhor = null; double dist = 1e18;
+        BlockPos centro = areaA != null ? areaA : blockPosition();
+        for (BlockPos pos : BlockPos.betweenClosed(centro.offset(-raio, -8, -raio), centro.offset(raio, 8, raio))) {
+            if (!ehAlvo(level().getBlockState(pos))) continue;
+            if (tarefaTipo.equals("minerar") && !exposto(pos)) continue;
+            double d = pos.distSqr(blockPosition());
+            if (d < dist) { dist = d; melhor = pos.immutable(); }
+        }
+        return melhor;
+    }
+
+    private boolean exposto(BlockPos pos) {
+        for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.values())
+            if (level().getBlockState(pos.relative(dir)).isAir()) return true;
+        return false;
+    }
+
+    private BlockPos procurarBloco(Block bloco, int raio, boolean livreEmCima) {
+        BlockPos melhor = null; double dist = 1e18;
+        BlockPos centro = areaA != null ? areaA : blockPosition();
+        int r = areaA != null && areaB != null
+                ? Math.max(Math.abs(areaB.getX() - areaA.getX()), Math.abs(areaB.getZ() - areaA.getZ())) / 2 + 2 : raio;
+        for (BlockPos pos : BlockPos.betweenClosed(centro.offset(-r, -4, -r), centro.offset(r, 4, r))) {
+            if (!level().getBlockState(pos).is(bloco)) continue;
+            if (livreEmCima && !level().getBlockState(pos.above()).isAir()) continue;
+            double d = pos.distSqr(blockPosition());
+            if (d < dist) { dist = d; melhor = pos.immutable(); }
+        }
+        return melhor;
+    }
+
+    private void desistir(String motivo) {
+        if (tarefaDoPlayer && solicitante != null && level() instanceof ServerLevel m) {
+            ServerPlayer p = m.getServer().getPlayerList().getPlayer(solicitante);
+            if (p != null) falarPerto(p, motivo);
+        }
+        tarefaTipo = null; tarefaDoPlayer = false; alvoBloco = null;
+    }
+
+    @Override public boolean hurt(DamageSource fonte, float qtd) {
+        boolean ok = super.hurt(fonte, qtd);
+        if (ok && fonte.getEntity() instanceof ServerPlayer p) ganharConfianca(p, -8);
+        return ok;
+    }
+
+    @Override public void die(DamageSource fonte) {
+        if (!level().isClientSide) {
+            for (int i = 0; i < inventario.getContainerSize(); i++) {
+                ItemStack s = inventario.getItem(i);
+                if (!s.isEmpty()) spawnAtLocation(s);
+            }
+        }
+        super.die(fonte);
+    }
+
+    @Override public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putString("nome", nome);
+        tag.putInt("genero", entityData.get(GENERO));
+        tag.putInt("pele", entityData.get(PELE));
+        tag.putInt("personalidade", entityData.get(PERSONALIDADE));
+        tag.putInt("fome", fome);
+        tag.putInt("divida", divida);
+        if (credor != null) tag.putUUID("credor", credor);
+        ListTag itens = new ListTag();
+        for (int i = 0; i < inventario.getContainerSize(); i++) {
+            ItemStack s = inventario.getItem(i);
+            if (!s.isEmpty()) { CompoundTag t = s.save(new CompoundTag()); t.putByte("slot", (byte) i); itens.add(t); }
+        }
+        tag.put("mochila", itens);
+        CompoundTag conf = new CompoundTag();
+        confianca.forEach((uuid, v) -> conf.putInt(uuid.toString(), v));
+        tag.put("confianca", conf);
+    }
+
+    @Override public void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        nome = tag.getString("nome");
+        entityData.set(GENERO, tag.getInt("genero"));
+        entityData.set(PELE, tag.getInt("pele"));
+        entityData.set(PERSONALIDADE, tag.getInt("personalidade"));
+        fome = tag.getInt("fome");
+        divida = tag.getInt("divida");
+        if (tag.hasUUID("credor")) credor = tag.getUUID("credor");
+        ListTag itens = tag.getList("mochila", 10);
+        for (int i = 0; i < itens.size(); i++) {
+            CompoundTag t = itens.getCompound(i);
+            inventario.setItem(t.getByte("slot"), ItemStack.of(t));
+        }
+        CompoundTag conf = tag.getCompound("confianca");
+        for (String chave : conf.getAllKeys()) {
+            try { confianca.put(UUID.fromString(chave), conf.getInt(chave)); } catch (Exception ignored) {}
+        }
+        if (!nome.isEmpty()) atualizarNome();
+    }
+}
