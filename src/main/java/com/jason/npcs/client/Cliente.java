@@ -4,6 +4,15 @@ import com.jason.npcs.Npc;
 import com.jason.npcs.NpcsMod;
 import com.jason.npcs.Rede;
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.kosmx.playerAnim.api.TransformType;
+import dev.kosmx.playerAnim.api.layered.IAnimation;
+import dev.kosmx.playerAnim.api.layered.KeyframeAnimationPlayer;
+import dev.kosmx.playerAnim.api.layered.ModifierLayer;
+import dev.kosmx.playerAnim.api.layered.modifier.MirrorModifier;
+import dev.kosmx.playerAnim.core.util.Vec3f;
+import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationRegistry;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraftforge.event.TickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -39,6 +48,27 @@ public class Cliente {
     private static String selTipo, selDetalhe;
     private static int selNpc = -1;
     private static BlockPos selPrimeiro;
+    private static final Map<Integer, ModifierLayer<IAnimation>> CAMADAS = new HashMap<>();
+    private static final Map<Integer, String> ANIM_ATUAL = new HashMap<>();
+    private static final Map<Integer, Boolean> ESPELHADO = new HashMap<>();
+
+    private static ModifierLayer<IAnimation> camada(Npc npc) {
+        return CAMADAS.computeIfAbsent(npc.getId(), k -> new ModifierLayer<>());
+    }
+
+    private static void tocarAnim(Npc npc, String nome, boolean espelhar) {
+        String chave = nome + (espelhar ? "_e" : "");
+        if (chave.equals(ANIM_ATUAL.get(npc.getId()))) return;
+        var anim = PlayerAnimationRegistry.getAnimation(new ResourceLocation(NpcsMod.ID, nome));
+        if (anim == null) return;
+        ModifierLayer<IAnimation> camada = camada(npc);
+        boolean tinhaEspelho = ESPELHADO.getOrDefault(npc.getId(), false);
+        if (espelhar && !tinhaEspelho) camada.addModifierLast(new MirrorModifier());
+        if (!espelhar && tinhaEspelho && camada.size() > 0) camada.removeModifier(camada.size() - 1);
+        ESPELHADO.put(npc.getId(), espelhar);
+        camada.setAnimation(new KeyframeAnimationPlayer(anim));
+        ANIM_ATUAL.put(npc.getId(), chave);
+    }
 
     public static void abrirMenu(Rede.Abrir m) {
         atual = m;
@@ -62,6 +92,24 @@ public class Cliente {
         @SubscribeEvent
         public static void menus(net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent e) {
             e.enqueueWork(() -> MenuScreens.register(NpcsMod.MENU_EQUIP.get(), TelaInventario::new));
+        }
+    }
+
+    @Mod.EventBusSubscriber(modid = NpcsMod.ID, value = Dist.CLIENT)
+    public static class Animacoes {
+        @SubscribeEvent
+        public static void tick(TickEvent.ClientTickEvent ev) {
+            if (ev.phase != TickEvent.Phase.END) return;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level == null) { CAMADAS.clear(); ANIM_ATUAL.clear(); ESPELHADO.clear(); return; }
+            for (var e : mc.level.entitiesForRendering()) {
+                if (!(e instanceof Npc npc)) continue;
+                double vel = Math.abs(npc.getX() - npc.xo) + Math.abs(npc.getZ() - npc.zo);
+                if (npc.swinging) tocarAnim(npc, "bater", (npc.tickCount / 12) % 2 == 0);
+                else if (vel > 0.02) tocarAnim(npc, "andar", false);
+                else tocarAnim(npc, "parado", false);
+                camada(npc).tick();
+            }
         }
     }
 
@@ -101,7 +149,7 @@ public class Cliente {
         }
 
         public DesenhoNpc(EntityRendererProvider.Context ctx) {
-            super(ctx, new PlayerModel<>(ctx.bakeLayer(ModelLayers.PLAYER), false), 0.5F);
+            super(ctx, new ModeloNpc(ctx.bakeLayer(ModelLayers.PLAYER)), 0.5F);
         }
 
         @Override public ResourceLocation getTextureLocation(Npc npc) {
@@ -111,6 +159,31 @@ public class Cliente {
         @Override public void render(Npc npc, float yaw, float parcial, PoseStack pose,
                                      MultiBufferSource buffer, int luz) {
             super.render(npc, yaw, parcial, pose, buffer, luz);
+        }
+    }
+
+    public static class ModeloNpc extends PlayerModel<Npc> {
+        public ModeloNpc(ModelPart raiz) { super(raiz, false); }
+
+        @Override public void setupAnim(Npc npc, float balanco, float qtdBalanco, float idade,
+                                        float yawCabeca, float pitchCabeca) {
+            super.setupAnim(npc, balanco, 0, idade, yawCabeca, pitchCabeca);
+            ModifierLayer<IAnimation> camada = CAMADAS.get(npc.getId());
+            if (camada == null || !camada.isActive()) return;
+            camada.setupAnim(1F);
+            aplicar(camada, "head", head);
+            aplicar(camada, "body", body);
+            aplicar(camada, "rightArm", rightArm);
+            aplicar(camada, "leftArm", leftArm);
+            aplicar(camada, "rightLeg", rightLeg);
+            aplicar(camada, "leftLeg", leftLeg);
+        }
+
+        private void aplicar(ModifierLayer<IAnimation> camada, String nome, ModelPart parte) {
+            Vec3f rot = camada.get3DTransform(nome, TransformType.ROTATION, 1F, Vec3f.ZERO);
+            parte.xRot += rot.getX();
+            parte.yRot += rot.getY();
+            parte.zRot += rot.getZ();
         }
     }
 
@@ -214,7 +287,7 @@ public class Cliente {
     public static class TelaInventario extends AbstractContainerScreen<MenuEquip> {
         public TelaInventario(MenuEquip menu, Inventory inv, Component titulo) {
             super(menu, inv, titulo);
-            imageWidth = 200; imageHeight = 222;
+            imageWidth = 196; imageHeight = 260;
         }
         @Override protected void init() {
             super.init();
@@ -224,12 +297,22 @@ public class Cliente {
             }).bounds(leftPos + imageWidth - 64, topPos + 4, 60, 18).build());
         }
         @Override protected void renderBg(GuiGraphics g, float pt, int mx, int my) {
-            g.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xC0101010);
-            String[] rotulos = {"Mão", "Escudo", "Cabeça", "Peito", "Pernas", "Pés"};
-            for (int i = 0; i < 6; i++)
-                g.drawString(font, rotulos[i], leftPos + 168 - font.width(rotulos[i]),
-                        topPos + 22 + i * 18, 0xCCCCCC);
-            g.drawString(font, "Mochila", leftPos + 8, topPos + 6, 0xFFFFFF);
+            g.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xD8202020);
+            g.fill(leftPos + 30, topPos + 16, leftPos + 86, topPos + 86, 0xFF000000);
+            g.drawString(font, "Crafting", leftPos + 116, topPos + 16, 0xFFFFFF);
+            g.drawString(font, "Mochila do NPC", leftPos + 8, topPos + 104, 0xFFFFFF);
+            g.drawString(font, "Mão  Escudo", leftPos + 40, topPos + 110, 0xAAAAAA);
+            // slots
+            for (var slot : menu.slots)
+                g.fill(leftPos + slot.x - 1, topPos + slot.y - 1, leftPos + slot.x + 17, topPos + slot.y + 17, 0xFF555555);
+            // preview do NPC igual tela do player
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null && atual != null
+                    && mc.level.getEntity(atual.id()) instanceof net.minecraft.world.entity.LivingEntity vivo) {
+                net.minecraft.client.gui.screens.inventory.InventoryScreen
+                        .renderEntityInInventoryFollowsMouse(g, leftPos + 58, topPos + 82, 30,
+                                leftPos + 58 - mx, topPos + 40 - my, vivo);
+            }
         }
         @Override public void render(GuiGraphics g, int mx, int my, float pt) {
             renderBackground(g);
@@ -270,13 +353,13 @@ public class Cliente {
             renderBackground(g);
             infoEsquerda(g);
             List<String> hist = HISTORICO.getOrDefault(atual.id(), List.of());
-            int y = height - 70;
-            for (int i = hist.size() - 1; i >= 0 && y > 56; i--) {
-                for (var linha : font.split(Component.literal(hist.get(i)), 320)) {
-                    g.drawString(font, linha, width / 2 - 160, y, 0xFFFFFF);
-                    y -= 11;
-                }
-                y -= 3;
+            List<net.minecraft.util.FormattedCharSequence> linhas = new ArrayList<>();
+            for (String msg : hist) linhas.addAll(font.split(Component.literal(msg), 320));
+            int inicio = Math.max(0, linhas.size() - 14);
+            int y = 64;
+            for (int i = inicio; i < linhas.size(); i++) {
+                g.drawString(font, linhas.get(i), width / 2 - 160, y, 0xFFFFFF);
+                y += 12;
             }
             super.render(g, mx, my, pt);
         }

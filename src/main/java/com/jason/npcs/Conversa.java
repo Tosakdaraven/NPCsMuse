@@ -10,6 +10,7 @@ import java.util.Random;
 public class Conversa {
     private static final Random R = new Random();
     private static final java.util.Map<Integer, String> ASSUNTO = new java.util.HashMap<>();
+    private static final java.util.Map<Integer, String> ULTIMA_FALA = new java.util.HashMap<>();
 
     private static String escolher(String... opcoes) { return opcoes[R.nextInt(opcoes.length)]; }
 
@@ -38,6 +39,12 @@ public class Conversa {
     }
 
     public static String responder(Npc npc, ServerPlayer p, String texto) {
+        String resposta = responderInterno(npc, p, texto);
+        ULTIMA_FALA.put(npc.getId(), resposta);
+        return resposta;
+    }
+
+    private static String responderInterno(Npc npc, ServerPlayer p, String texto) {
         String t = texto.toLowerCase();
         String jogador = p.getName().getString();
         String assunto = ASSUNTO.getOrDefault(npc.getId(), "");
@@ -67,7 +74,12 @@ public class Conversa {
             return tom(npc, "Comecei do zero, igual você. Fui pegando madeira, fazendo ferramenta e melhorando. "
                     + "Se quiser me equipar melhor, abre meu inventário e coloca lá.");
         int conf = npc.confiancaDe(p);
-        if (contem(t, "oi", "ola", "olá", "eae", "opa", "bom dia", "boa noite", "boa tarde"))
+        if (contem(t, "sabe como e", "sabe como é", "como e oque", "como é o que", "o que voce quis dizer", "o que você quis dizer", "nao entendi", "não entendi"))
+            return tom(npc, "Quis dizer que " + explicarUltima(npc) + ". Faz sentido agora, " + jogador + "?");
+        if (contem(t, "nao esta nao", "não está não", "nao ta nao", "não tá não", "discordo", "nada a ver"))
+            return tom(npc, escolher("Haha, tá bom, você venceu. Do seu ponto de vista deve ser diferente mesmo.",
+                    "Justo. Eu vejo daqui de baixo, você vê de outro ângulo. Me conta como tá pra você."));
+        if (contem(t, "salve", "fala ai", "fala aí", "oi", "ola", "olá", "eae", "opa", "bom dia", "boa noite", "boa tarde"))
             return tom(npc, escolher("Oi, " + jogador + "! " + observacao(npc, p),
                     "Opa, " + jogador + "! Que bom te ver. " + observacao(npc, p)));
         if (contem(t, "como voce esta", "como você está", "tudo bem", "como vai", "como ta", "como tá"))
@@ -120,6 +132,15 @@ public class Conversa {
                 "Interessante. Me conta mais disso.",
                 "Aham. " + observacao(npc, p),
                 "Sei como é. Por aqui as coisas andam assim também."));
+    }
+
+    private static String explicarUltima(Npc npc) {
+        String ultima = ULTIMA_FALA.getOrDefault(npc.getId(), "");
+        if (ultima.contains("vila")) return "a vila anda calma, sem monstro nem confusão, e isso pra mim é um dia bom";
+        if (ultima.contains("flores")) return "reparei nas flores novas aqui perto e achei bonito, só isso";
+        if (ultima.contains("medo")) return "eu me garanto contra os monstros daqui, não fico tremendo à toa";
+        if (ultima.contains("fome")) return "trabalhei o dia todo e meu estômago tá cobrando";
+        return "é só o que eu vivo aqui todo dia, trabalhando e sobrevivendo igual você";
     }
 
     private static boolean contem(String t, String... palavras) {

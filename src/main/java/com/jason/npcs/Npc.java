@@ -92,6 +92,12 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     UUID esperandoCom, seguindo;
     private BlockPos quebrandoPos;
     private int tempoQuebrando;
+    String pendenteTipo, pendenteDetalhe;
+    boolean casaFeita;
+    BlockPos casaPos;
+    private Vec3 ultimaPos;
+    private int paradoTimer;
+    private final java.util.Set<BlockPos> inalcançaveis = new java.util.HashSet<>();
     final Map<UUID, Integer> confianca = new HashMap<>();
     String nome = "";
     int fome = 16;
@@ -365,6 +371,17 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     private void concluirTarefa() {
         String tipo = tarefaTipo;
         tarefaTipo = null; alvoBloco = null; setTarget(null);
+        fabricarEQuipar();
+        if (pendenteTipo != null) {
+            tarefaTipo = pendenteTipo; tarefaDetalhe = pendenteDetalhe;
+            pendenteTipo = pendenteDetalhe = null;
+            progresso = 0; meta = tarefaTipo.equals("minerar") ? 6 : 4;
+            return;
+        }
+        if (tipo != null && tipo.equals("construir") && tarefaDetalhe != null
+                && tarefaDetalhe.equals("cabana") && !tarefaDoPlayer) {
+            casaFeita = true; casaPos = blockPosition();
+        }
         if (!tarefaDoPlayer || solicitante == null) return;
         tarefaDoPlayer = false;
         ServerPlayer p = level() instanceof ServerLevel m ? m.getServer().getPlayerList().getPlayer(solicitante) : null;
@@ -445,11 +462,16 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         long hora = level().getDayTime() % 24000;
         double r = random.nextDouble();
         int troncos = contarItem(Items.OAK_LOG) + contarItem(Items.SPRUCE_LOG) + contarItem(Items.BIRCH_LOG);
-        if (hora > 12500 && hora < 23000 && r < 0.5) {
-            tarefaTipo = "construir"; tarefaDetalhe = troncos >= 8 ? "cabana" : "acampamento";
+        if (!casaFeita && troncos >= 10) {
+            tarefaTipo = "construir"; tarefaDetalhe = "cabana"; tarefaDoPlayer = false; progresso = 0;
+            prepararConstrucao("cabana", blockPosition());
+        } else if (hora > 12500 && hora < 23000 && casaFeita && casaPos != null) {
+            getNavigation().moveTo(casaPos.getX(), casaPos.getY(), casaPos.getZ(), 1.0);
+        } else if (hora > 12500 && hora < 23000 && r < 0.5) {
+            tarefaTipo = "construir"; tarefaDetalhe = "acampamento";
             tarefaDoPlayer = false; progresso = 0;
-            prepararConstrucao(tarefaDetalhe, blockPosition());
-        } else if (troncos < 6) comecarSozinho("madeira", "carvalho");
+            prepararConstrucao("acampamento", blockPosition());
+        } else if (troncos < (casaFeita ? 6 : 12)) comecarSozinho("madeira", "carvalho");
         else if (fome <= 10 || r < 0.3) comecarSozinho("cacar", "porco");
         else if (r < 0.5) comecarSozinho("minerar", getMainHandItem().is(Items.WOODEN_PICKAXE)
                 || getMainHandItem().is(Items.STONE_PICKAXE) ? "ferro" : "carvao");
@@ -482,11 +504,24 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             inventario.addItem(new ItemStack(Items.OAK_PLANKS, 8));
         if (contarItem(Items.STICK) < 4 && consumir(Items.OAK_PLANKS, 2))
             inventario.addItem(new ItemStack(Items.STICK, 4));
-        if (getMainHandItem().isEmpty() && consumir(Items.OAK_PLANKS, 3) && consumir(Items.STICK, 2))
+        if (contarItem(Items.CRAFTING_TABLE) == 0 && consumir(Items.OAK_PLANKS, 4)) {
+            inventario.addItem(new ItemStack(Items.CRAFTING_TABLE));
+            BlockPos frente = blockPosition().relative(getDirection());
+            if (level().getBlockState(frente).isAir()) {
+                level().setBlock(frente, Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
+                swing(InteractionHand.MAIN_HAND);
+            }
+        }
+        if (!temPicaretaPara("carvao") && consumir(Items.OAK_PLANKS, 3) && consumir(Items.STICK, 2))
             setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.WOODEN_PICKAXE));
-        if (contarItem(Items.COBBLESTONE) >= 3 && getMainHandItem().is(Items.WOODEN_PICKAXE)
+        if (contarItem(Items.COBBLESTONE) >= 3 && !temPicaretaPara("ferro")
                 && consumir(Items.COBBLESTONE, 3) && consumir(Items.STICK, 2))
             setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_PICKAXE));
+        if (contarItem(Items.IRON_INGOT) >= 3 && !temPicaretaPara("diamante")
+                && consumir(Items.IRON_INGOT, 3) && consumir(Items.STICK, 2))
+            setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
+        if (contarItem(Items.RAW_IRON) > 0 && consumir(Items.RAW_IRON, 1))
+            inventario.addItem(new ItemStack(Items.IRON_INGOT)); // funde na fogueira/fornalha dele
         if (getOffhandItem().isEmpty() && consumir(Items.OAK_PLANKS, 6) && consumir(Items.IRON_INGOT, 1))
             setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
         // equipa a melhor arma/armadura que estiver na mochila
@@ -517,7 +552,37 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         }
     }
 
+    private boolean temPicaretaPara(String minerio) {
+        Item mao = getMainHandItem().getItem();
+        return switch (minerio) {
+            case "ferro", "ouro" -> mao == Items.STONE_PICKAXE || mao == Items.IRON_PICKAXE
+                    || mao == Items.DIAMOND_PICKAXE || mao == Items.NETHERITE_PICKAXE;
+            case "diamante" -> mao == Items.IRON_PICKAXE || mao == Items.DIAMOND_PICKAXE
+                    || mao == Items.NETHERITE_PICKAXE;
+            default -> mao == Items.WOODEN_PICKAXE || mao == Items.STONE_PICKAXE || mao == Items.IRON_PICKAXE
+                    || mao == Items.DIAMOND_PICKAXE || mao == Items.NETHERITE_PICKAXE;
+        };
+    }
+
     private void executarTarefa() {
+        if (tarefaTipo.equals("minerar") && !temPicaretaPara(tarefaDetalhe)) {
+            // sem picareta: pega madeira, faz mesa de trabalho e a picareta certa antes
+            pendenteTipo = tarefaTipo; pendenteDetalhe = tarefaDetalhe;
+            tarefaTipo = "madeira"; tarefaDetalhe = "carvalho"; meta = 6; progresso = 0; alvoBloco = null;
+            if (tarefaDoPlayer && solicitante != null && level() instanceof ServerLevel m) {
+                ServerPlayer dono = m.getServer().getPlayerList().getPlayer(solicitante);
+                if (dono != null) falarPerto(dono, "Sem picareta não dá. Vou pegar madeira, fazer uma mesa de trabalho e a picareta primeiro.");
+            }
+            return;
+        }
+        // travou no caminho (abismo, caverna): desiste desse alvo e procura outro alcançável
+        if (ultimaPos != null && position().distanceTo(ultimaPos) < 0.05 && alvoBloco != null) {
+            if (++paradoTimer > 120) {
+                inalcançaveis.add(alvoBloco);
+                alvoBloco = null; paradoTimer = 0; getNavigation().stop();
+            }
+        } else paradoTimer = 0;
+        ultimaPos = position();
         if (--tarefaTimer > 0) return;
         tarefaTimer = 10;
         switch (tarefaTipo) {
@@ -636,9 +701,14 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         BlockPos centro = areaA != null ? areaA : blockPosition();
         for (BlockPos pos : BlockPos.betweenClosed(centro.offset(-raio, -8, -raio), centro.offset(raio, 8, raio))) {
             if (!ehAlvo(level().getBlockState(pos))) continue;
+            if (inalcançaveis.contains(pos)) continue;
             if (tarefaTipo.equals("minerar") && !exposto(pos)) continue;
             double d = pos.distSqr(blockPosition());
             if (d < dist) { dist = d; melhor = pos.immutable(); }
+        }
+        if (melhor != null && getNavigation().createPath(melhor, 1) == null) {
+            inalcançaveis.add(melhor);
+            return procurarAlvo(raio);
         }
         return melhor;
     }
@@ -696,6 +766,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         tag.putInt("fome", fome);
         tag.putInt("idade", idade);
         tag.putString("estadoCivil", estadoCivil);
+        tag.putBoolean("casaFeita", casaFeita);
+        if (casaPos != null) tag.putLong("casaPos", casaPos.asLong());
         tag.putInt("divida", divida);
         if (credor != null) tag.putUUID("credor", credor);
         ListTag itens = new ListTag();
@@ -718,6 +790,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         fome = tag.getInt("fome");
         idade = tag.contains("idade") ? tag.getInt("idade") : 25;
         estadoCivil = tag.getString("estadoCivil").isEmpty() ? "Solteiro" : tag.getString("estadoCivil");
+        casaFeita = tag.getBoolean("casaFeita");
+        if (tag.contains("casaPos")) casaPos = BlockPos.of(tag.getLong("casaPos"));
         divida = tag.getInt("divida");
         if (tag.hasUUID("credor")) credor = tag.getUUID("credor");
         ListTag itens = tag.getList("mochila", 10);
