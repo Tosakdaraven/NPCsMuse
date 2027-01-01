@@ -156,10 +156,13 @@ public class Cliente {
     }
 
     public static class DesenhoNpc extends HumanoidMobRenderer<Npc, PlayerModel<Npc>> {
-        private static final ResourceLocation[] SKINS = new ResourceLocation[12];
+        private static final ResourceLocation[] SKINS_F = new ResourceLocation[6];
+        private static final ResourceLocation[] SKINS_M = new ResourceLocation[6];
         static {
-            for (int i = 0; i < 12; i++)
-                SKINS[i] = new ResourceLocation(NpcsMod.ID, "textures/entity/skin" + i + ".png");
+            for (int i = 0; i < 6; i++) {
+                SKINS_F[i] = new ResourceLocation(NpcsMod.ID, "textures/entity/skin_f" + i + ".png");
+                SKINS_M[i] = new ResourceLocation(NpcsMod.ID, "textures/entity/skin_m" + i + ".png");
+            }
         }
 
         public DesenhoNpc(EntityRendererProvider.Context ctx) {
