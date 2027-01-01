@@ -563,7 +563,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         } else if (tarefaTipo != null) executarTarefa();
         else if (--cerebroTimer <= 0) {
             cerebroTimer = 200 + random.nextInt(300);
-            if (calmaTimer == 0 && descansoTimer == 0 && fugindoTimer == 0) vidaPropria();
+            if (calmaTimer == 0 && descansoTimer == 0 && fugindoTimer == 0) rotina();
         }
         if (calmaTimer > 0) calmaTimer--;
         if (descansoTimer > 0) descansoTimer--;
@@ -623,6 +623,27 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             Vec3 tras = position().subtract(vel.x * 6, 0, vel.z * 6);
             getNavigation().moveTo(tras.x, tras.y, tras.z, 0.9);
         }
+    }
+
+    private void rotina() {
+        long hora = level().getDayTime() % 24000;
+        if (hora > 13000 && hora < 23000) { // noite: volta pra casa ou acampa e dorme
+            if (casaFeita && casaPos != null && blockPosition().distSqr(casaPos) > 9) {
+                getNavigation().moveTo(casaPos.getX(), casaPos.getY(), casaPos.getZ(), 0.9);
+                return;
+            }
+            if (random.nextDouble() < 0.6) {
+                tarefaTipo = "construir"; tarefaDetalhe = "acampamento"; tarefaDoPlayer = false;
+                prepararConstrucao("acampamento", blockPosition());
+                return;
+            }
+        }
+        if (hora > 11000 && hora <= 13000 && random.nextDouble() < 0.5) { // entardecer: socializa
+            for (Npc outro : level().getEntitiesOfClass(Npc.class, getBoundingBox().inflate(24))) {
+                if (outro != this) { getNavigation().moveTo(outro, 0.8); return; }
+            }
+        }
+        vidaPropria();
     }
 
     private void vidaPropria() {
@@ -795,7 +816,9 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         if (filaConstrucao.isEmpty()) { concluirTarefa(); return; }
         BlockPos pos = filaConstrucao.get(0);
         if (!irAte(pos, 3.2)) return;
+        tarefaTimer = 24; // progresso lento, bloco a bloco igual player
         swing(InteractionHand.MAIN_HAND);
+        if (filaEstados.get(0).is(Blocks.OAK_PLANKS)) consumir(Items.OAK_PLANKS, 1);
         BlockState atual = level().getBlockState(pos);
         if (atual.isAir() || atual.canBeReplaced()) level().setBlock(pos, filaEstados.get(0), 3);
         filaConstrucao.remove(0); filaEstados.remove(0);
@@ -812,18 +835,31 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             default -> Pig.class;
         };
         Animal presa = null; double melhor = 1e9;
-        for (Animal a : level().getEntitiesOfClass(classe, getBoundingBox().inflate(40))) {
+        for (Animal a : level().getEntitiesOfClass(classe, getBoundingBox().inflate(96))) {
             double d = distanceToSqr(a);
             if (d < melhor) { melhor = d; presa = a; }
         }
-        if (presa == null) { desistir("Não achei nenhum " + tarefaDetalhe + " por aqui."); return; }
+        if (presa == null) {
+            double ang = random.nextDouble() * Math.PI * 2;
+            getNavigation().moveTo(getX() + Math.cos(ang) * 48, getY(), getZ() + Math.sin(ang) * 48, 1.0);
+            tarefaTimer = 100;
+            return;
+        }
         setTarget(presa);
     }
 
     private void coletarBloco() {
         if (alvoBloco == null || !ehAlvo(level().getBlockState(alvoBloco))) {
             alvoBloco = procurarAlvo(28);
-            if (alvoBloco == null) { desistir("Não achei " + tarefaDetalhe + " por perto pra coletar."); return; }
+            if (alvoBloco == null) alvoBloco = procurarAlvo(64);
+            if (alvoBloco == null) alvoBloco = procurarAlvo(128);
+            if (alvoBloco == null) {
+                // nao tem por perto: anda numa direcao procurando, missao continua
+                double ang = random.nextDouble() * Math.PI * 2;
+                getNavigation().moveTo(getX() + Math.cos(ang) * 48, getY(), getZ() + Math.sin(ang) * 48, 1.0);
+                tarefaTimer = 100;
+                return;
+            }
         }
         if (!irAte(alvoBloco, 2.4)) { quebrandoPos = null; return; }
         swing(InteractionHand.MAIN_HAND);
@@ -871,18 +907,55 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             if (!ehAlvo(level().getBlockState(pos))) continue;
             if (inalcançaveis.contains(pos)) continue;
             java.util.UUID donoReserva = RESERVAS.get(pos);
-            if (donoReserva != null && !donoReserva.equals(getUUID())) continue; // outro NPC ja esta nessa arvore
+            if (donoReserva != null && !donoReserva.equals(getUUID())) continue;
+            if (tarefaTipo.equals("madeira") && arvoreReservada(pos)) continue; // arvore inteira de outro
             if (tarefaTipo.equals("minerar") && !exposto(pos)) continue;
             double d = pos.distSqr(blockPosition());
             if (d < dist) { dist = d; melhor = pos.immutable(); }
         }
-        if (melhor != null) RESERVAS.put(melhor, getUUID());
+        if (melhor != null) {
+            RESERVAS.put(melhor, getUUID());
+            if (tarefaTipo.equals("madeira")) reservarArvore(melhor);
+        }
         if (melhor != null && getNavigation().createPath(melhor, 1) == null) {
             RESERVAS.remove(melhor);
             inalcançaveis.add(melhor);
             return procurarAlvo(raio);
         }
         return melhor;
+    }
+
+    private boolean arvoreReservada(BlockPos pos) {
+        // qualquer tronco conectado a esta arvore reservado por outro NPC bloqueia a arvore toda
+        java.util.ArrayDeque<BlockPos> fila = new java.util.ArrayDeque<>();
+        java.util.Set<BlockPos> vistos = new java.util.HashSet<>();
+        fila.add(pos);
+        while (!fila.isEmpty() && vistos.size() < 200) {
+            BlockPos atual = fila.poll();
+            if (!vistos.add(atual)) continue;
+            java.util.UUID dono = RESERVAS.get(atual);
+            if (dono != null && !dono.equals(getUUID())) return true;
+            for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.values()) {
+                BlockPos viz = atual.relative(dir);
+                if (ehAlvo(level().getBlockState(viz))) fila.add(viz);
+            }
+        }
+        return false;
+    }
+
+    private void reservarArvore(BlockPos pos) {
+        java.util.ArrayDeque<BlockPos> fila = new java.util.ArrayDeque<>();
+        fila.add(pos);
+        int n = 0;
+        while (!fila.isEmpty() && n++ < 200) {
+            BlockPos atual = fila.poll();
+            if (RESERVAS.putIfAbsent(atual, getUUID()) != null
+                    && !RESERVAS.get(atual).equals(getUUID())) continue;
+            for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.values()) {
+                BlockPos viz = atual.relative(dir);
+                if (ehAlvo(level().getBlockState(viz)) && !RESERVAS.containsKey(viz)) fila.add(viz);
+            }
+        }
     }
 
     private boolean exposto(BlockPos pos) {
