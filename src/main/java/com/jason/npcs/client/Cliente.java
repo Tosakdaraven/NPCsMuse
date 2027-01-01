@@ -196,11 +196,6 @@ public class Cliente {
         @Override public ResourceLocation getTextureLocation(Npc npc) {
             return SKINS[Math.floorMod(npc.pele(), 12)];
         }
-
-        @Override public void render(Npc npc, float yaw, float parcial, PoseStack pose,
-                                     MultiBufferSource buffer, int luz) {
-            super.render(npc, yaw, parcial, pose, buffer, luz);
-        }
     }
 
     public static class ModeloNpc extends PlayerModel<Npc> {

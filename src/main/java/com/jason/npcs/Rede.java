@@ -27,6 +27,7 @@ public class Rede {
     public record Tarefa(int id, String tipo, String detalhe, BlockPos a, BlockPos b) {}
     /** Cliente -> servidor: pagar dívida (0) ou abrir inventário (1). */
     public record Simples(int id, int acao) {}
+    public record Balao(int id, String texto) {}
 
     static void registrar() {
         CANAL.registerMessage(0, Abrir.class,
@@ -89,6 +90,11 @@ public class Rede {
 
     static void abrir(ServerPlayer p, Abrir m) { CANAL.send(PacketDistributor.PLAYER.with(() -> p), m); }
     static void responder(ServerPlayer p, Resposta m) { CANAL.send(PacketDistributor.PLAYER.with(() -> p), m); }
+    public static void balao(Npc npc, String texto) {
+        CANAL.send(net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> npc),
+                new Balao(npc.getId(), texto));
+    }
+
     public static void falar(int id, String texto) { CANAL.sendToServer(new Falar(id, texto)); }
     public static void tarefa(int id, String tipo, String detalhe, BlockPos a, BlockPos b) {
         CANAL.sendToServer(new Tarefa(id, tipo, detalhe, a, b));
