@@ -69,7 +69,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-public class Npc extends PathfinderMob implements net.minecraft.world.entity.RangedAttackMob, MenuProvider {
+public class Npc extends PathfinderMob implements net.minecraft.world.entity.monster.RangedAttackMob, MenuProvider {
     private static final EntityDataAccessor<Integer> GENERO =
             SynchedEntityData.defineId(Npc.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> PELE =
