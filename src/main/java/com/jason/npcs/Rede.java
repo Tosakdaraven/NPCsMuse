@@ -18,7 +18,7 @@ public class Rede {
             new ResourceLocation(NpcsMod.ID, "rede"), () -> "1", "1"::equals, "1"::equals);
 
     /** Servidor -> cliente: abrir o menu do NPC. */
-    public record Abrir(int id, String nome, String genero, String personalidade, int confianca, int divida) {}
+    public record Abrir(int id, String nome, String genero, String personalidade, int confianca, int divida, int idade, String estadoCivil) {}
     /** Servidor -> cliente: resposta da conversa. */
     public record Resposta(int id, String nome, String texto, int confianca) {}
     /** Cliente -> servidor: mensagem da conversa. */
@@ -31,8 +31,9 @@ public class Rede {
     static void registrar() {
         CANAL.registerMessage(0, Abrir.class,
                 (m, b) -> { b.writeVarInt(m.id()); b.writeUtf(m.nome()); b.writeUtf(m.genero());
-                        b.writeUtf(m.personalidade()); b.writeVarInt(m.confianca()); b.writeVarInt(m.divida()); },
-                b -> new Abrir(b.readVarInt(), b.readUtf(), b.readUtf(), b.readUtf(), b.readVarInt(), b.readVarInt()),
+                        b.writeUtf(m.personalidade()); b.writeVarInt(m.confianca()); b.writeVarInt(m.divida());
+                        b.writeVarInt(m.idade()); b.writeUtf(m.estadoCivil()); },
+                b -> new Abrir(b.readVarInt(), b.readUtf(), b.readUtf(), b.readUtf(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readUtf()),
                 (m, ctx) -> { ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                         () -> () -> Cliente.abrirMenu(m))); ctx.get().setPacketHandled(true); },
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
@@ -69,7 +70,13 @@ public class Rede {
                 (m, ctx) -> { ctx.get().enqueueWork(() -> {
                     ServerPlayer p = ctx.get().getSender();
                     if (p != null && p.level().getEntity(m.id()) instanceof Npc npc) {
-                        if (m.acao() == 0) npc.pagar(p); else npc.abrirInventario(p);
+                        switch (m.acao()) {
+                            case 0 -> npc.pagar(p);
+                            case 1 -> npc.abrirInventario(p);
+                            case 2 -> npc.esperar(p);
+                            case 3 -> npc.seguir(p);
+                            default -> npc.liberar(p);
+                        }
                     }
                 }); ctx.get().setPacketHandled(true); },
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));

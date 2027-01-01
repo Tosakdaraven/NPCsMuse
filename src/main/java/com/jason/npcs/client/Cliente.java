@@ -9,6 +9,10 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.MenuScreens;
+import net.minecraft.world.entity.player.Inventory;
+import com.jason.npcs.MenuEquip;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -45,7 +49,7 @@ public class Cliente {
         HISTORICO.computeIfAbsent(m.id(), k -> new ArrayList<>()).add(m.nome() + ": " + m.texto());
         if (atual != null && atual.id() == m.id())
             atual = new Rede.Abrir(atual.id(), atual.nome(), atual.genero(), atual.personalidade(),
-                    m.confianca(), atual.divida());
+                    m.confianca(), atual.divida(), atual.idade(), atual.estadoCivil());
     }
 
     @Mod.EventBusSubscriber(modid = NpcsMod.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
@@ -53,6 +57,11 @@ public class Cliente {
         @SubscribeEvent
         public static void renderers(EntityRenderersEvent.RegisterRenderers e) {
             e.registerEntityRenderer(NpcsMod.NPC.get(), DesenhoNpc::new);
+        }
+
+        @SubscribeEvent
+        public static void menus(net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent e) {
+            e.enqueueWork(() -> MenuScreens.register(NpcsMod.MENU_EQUIP.get(), TelaInventario::new));
         }
     }
 
@@ -110,55 +119,122 @@ public class Cliente {
     private abstract static class TelaBase extends Screen {
         TelaBase() { super(Component.literal(atual.nome())); }
         @Override public boolean isPauseScreen() { return false; }
-        void titulo(GuiGraphics g) {
-            g.drawCenteredString(font, atual.nome() + " (" + atual.genero() + ", " + atual.personalidade() + ")",
-                    width / 2, 24, 0xFFFFFF);
-            g.drawCenteredString(font, "Confiança: " + atual.confianca() + "/100"
-                    + (atual.divida() > 0 ? "   Dívida: " + atual.divida() + " esmeraldas" : ""),
-                    width / 2, 38, 0xFFE080);
+        @Override public void onClose() {
+            if (atual != null) Rede.simples(atual.id(), 4);
+            super.onClose();
+        }
+        void infoEsquerda(GuiGraphics g) {
+            int x = 24, y = height / 2 - 70;
+            g.fill(x - 8, y - 10, x + 150, y + 92, 0x66000000);
+            g.drawString(font, atual.nome(), x, y, 0xFFFFFF);
+            g.drawString(font, atual.genero() + ", " + atual.personalidade(), x, y + 16, 0xCCCCCC);
+            g.drawString(font, "Idade: " + atual.idade() + " anos", x, y + 32, 0xCCCCCC);
+            g.drawString(font, "Estado civil: " + atual.estadoCivil(), x, y + 48, 0xCCCCCC);
+            g.drawString(font, "Confiança: " + atual.confianca() + "/100", x, y + 64, 0xFFE080);
+            if (atual.divida() > 0)
+                g.drawString(font, "Dívida: " + atual.divida() + " esmeraldas", x, y + 80, 0xFF8080);
         }
         Button botao(String texto, int y, Runnable acao) {
             Button b = Button.builder(Component.literal(texto), btn -> acao.run())
-                    .bounds(width / 2 - 110, y, 220, 20).build();
+                    .bounds(width - 244, y, 220, 20).build();
             addRenderableWidget(b);
             return b;
         }
+        void fundo(GuiGraphics g) { renderBackground(g); infoEsquerda(g); }
     }
 
     private static class MenuNpc extends TelaBase {
         @Override protected void init() {
-            int y = height / 2 - 70;
+            int y = height / 2 - 84;
             botao("Conversas", y, () -> Minecraft.getInstance().setScreen(new TelaConversa()));
             botao("Ações", y + 26, () -> Minecraft.getInstance().setScreen(new TelaAcoes()));
-            botao("Inventário", y + 52, () -> { Rede.simples(atual.id(), 1); onClose(); });
-            if (atual.divida() > 0)
-                botao("Pagar " + atual.divida() + " esmeraldas", y + 78,
+            botao("Inventário", y + 52, () -> { Rede.simples(atual.id(), 1); });
+            botao("Espere aqui", y + 78, () -> { Rede.simples(atual.id(), 2); onClose(); });
+            botao("Me siga", y + 104, () -> { Rede.simples(atual.id(), 3); onClose(); });
+            int extra = 130;
+            if (atual.divida() > 0) {
+                botao("Pagar " + atual.divida() + " esmeraldas", y + extra,
                         () -> { Rede.simples(atual.id(), 0); onClose(); });
-            botao("Fechar", y + (atual.divida() > 0 ? 104 : 78), this::onClose);
+                extra += 26;
+            }
+            botao("Fechar", y + extra, this::onClose);
         }
         @Override public void render(GuiGraphics g, int mx, int my, float pt) {
-            renderBackground(g); titulo(g); super.render(g, mx, my, pt);
+            fundo(g); super.render(g, mx, my, pt);
         }
     }
 
     private static class TelaAcoes extends TelaBase {
         @Override protected void init() {
-            int y = height / 2 - 96;
-            botao("Plantar trigo (marcar área)", y, () -> comecarSelecao("plantar", "trigo"));
-            botao("Plantar cenoura (marcar área)", y + 24, () -> comecarSelecao("plantar", "cenoura"));
-            botao("Plantar batata (marcar área)", y + 48, () -> comecarSelecao("plantar", "batata"));
-            botao("Construir cabana (marcar área)", y + 72, () -> comecarSelecao("construir", "cabana"));
-            botao("Montar acampamento aqui", y + 96, () -> { Rede.tarefa(atual.id(), "construir", "acampamento", null, null); onClose(); });
-            botao("Caçar porco", y + 120, () -> { Rede.tarefa(atual.id(), "cacar", "porco", null, null); onClose(); });
-            botao("Caçar vaca", y + 144, () -> { Rede.tarefa(atual.id(), "cacar", "vaca", null, null); onClose(); });
-            botao("Minerar carvão", y + 168, () -> { Rede.tarefa(atual.id(), "minerar", "carvao", null, null); onClose(); });
-            botao("Minerar ferro", y + 192, () -> { Rede.tarefa(atual.id(), "minerar", "ferro", null, null); onClose(); });
-            botao("Pegar madeira de carvalho", y + 216, () -> { Rede.tarefa(atual.id(), "madeira", "carvalho", null, null); onClose(); });
-            botao("Pegar madeira de pinheiro", y + 240, () -> { Rede.tarefa(atual.id(), "madeira", "pinheiro", null, null); onClose(); });
-            botao("Voltar", y + 264, () -> Minecraft.getInstance().setScreen(new MenuNpc()));
+            int y = height / 2 - 84;
+            botao("Pegar Madeira", y, () -> Minecraft.getInstance().setScreen(
+                    new TelaEscolha("madeira", new String[][]{{"Carvalho", "carvalho"}, {"Pinheiro", "pinheiro"},
+                            {"Bétula", "betula"}, {"Selva", "selva"}})));
+            botao("Plantar Algo", y + 26, () -> Minecraft.getInstance().setScreen(
+                    new TelaEscolha("plantar", new String[][]{{"Trigo", "trigo"}, {"Cenoura", "cenoura"},
+                            {"Batata", "batata"}, {"Beterraba", "beterraba"}})));
+            botao("Construir", y + 52, () -> Minecraft.getInstance().setScreen(
+                    new TelaEscolha("construir", new String[][]{{"Cabana com cama", "cabana"},
+                            {"Acampamento", "acampamento"}})));
+            botao("Caçar", y + 78, () -> Minecraft.getInstance().setScreen(
+                    new TelaEscolha("cacar", new String[][]{{"Porco", "porco"}, {"Vaca", "vaca"},
+                            {"Galinha", "galinha"}, {"Ovelha", "ovelha"}})));
+            botao("Minerar", y + 104, () -> Minecraft.getInstance().setScreen(
+                    new TelaEscolha("minerar", new String[][]{{"Carvão", "carvao"}, {"Ferro", "ferro"},
+                            {"Ouro", "ouro"}, {"Diamante", "diamante"}, {"Pedra", "pedra"}})));
+            botao("Voltar", y + 130, () -> Minecraft.getInstance().setScreen(new MenuNpc()));
         }
         @Override public void render(GuiGraphics g, int mx, int my, float pt) {
-            renderBackground(g); titulo(g); super.render(g, mx, my, pt);
+            fundo(g); super.render(g, mx, my, pt);
+        }
+    }
+
+    private static class TelaEscolha extends TelaBase {
+        private final String tipo;
+        private final String[][] opcoes;
+        TelaEscolha(String tipo, String[][] opcoes) { this.tipo = tipo; this.opcoes = opcoes; }
+        @Override protected void init() {
+            int y = height / 2 - 84;
+            for (String[] op : opcoes) {
+                String detalhe = op[1];
+                botao(op[0], y, () -> {
+                    if (tipo.equals("plantar") || (tipo.equals("construir") && detalhe.equals("cabana")))
+                        comecarSelecao(tipo, detalhe);
+                    else { Rede.tarefa(atual.id(), tipo, detalhe, null, null); onClose(); }
+                });
+                y += 26;
+            }
+            botao("Voltar", y, () -> Minecraft.getInstance().setScreen(new TelaAcoes()));
+        }
+        @Override public void render(GuiGraphics g, int mx, int my, float pt) {
+            fundo(g); super.render(g, mx, my, pt);
+        }
+    }
+
+    public static class TelaInventario extends AbstractContainerScreen<MenuEquip> {
+        public TelaInventario(MenuEquip menu, Inventory inv, Component titulo) {
+            super(menu, inv, titulo);
+            imageWidth = 200; imageHeight = 222;
+        }
+        @Override protected void init() {
+            super.init();
+            addRenderableWidget(Button.builder(Component.literal("Voltar"), b -> {
+                onClose();
+                if (atual != null) Minecraft.getInstance().setScreen(new MenuNpc());
+            }).bounds(leftPos + imageWidth - 64, topPos + 4, 60, 18).build());
+        }
+        @Override protected void renderBg(GuiGraphics g, float pt, int mx, int my) {
+            g.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xC0101010);
+            String[] rotulos = {"Mão", "Escudo", "Cabeça", "Peito", "Pernas", "Pés"};
+            for (int i = 0; i < 6; i++)
+                g.drawString(font, rotulos[i], leftPos + 168 - font.width(rotulos[i]),
+                        topPos + 22 + i * 18, 0xCCCCCC);
+            g.drawString(font, "Mochila", leftPos + 8, topPos + 6, 0xFFFFFF);
+        }
+        @Override public void render(GuiGraphics g, int mx, int my, float pt) {
+            renderBackground(g);
+            super.render(g, mx, my, pt);
+            renderTooltip(g, mx, my);
         }
     }
 
@@ -192,7 +268,7 @@ public class Cliente {
 
         @Override public void render(GuiGraphics g, int mx, int my, float pt) {
             renderBackground(g);
-            titulo(g);
+            infoEsquerda(g);
             List<String> hist = HISTORICO.getOrDefault(atual.id(), List.of());
             int y = height - 70;
             for (int i = hist.size() - 1; i >= 0 && y > 56; i--) {

@@ -76,6 +76,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             SynchedEntityData.defineId(Npc.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> PERSONALIDADE =
             SynchedEntityData.defineId(Npc.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<String> NOME =
+            SynchedEntityData.defineId(Npc.class, EntityDataSerializers.STRING);
 
     static final String[] NOMES_F = {"Ana", "Beatriz", "Clara", "Diana", "Elisa", "Fernanda", "Gabi", "Helena",
             "Isabela", "Julia", "Larissa", "Mariana", "Natalia", "Olivia", "Paula", "Rafaela", "Sofia", "Valentina"};
@@ -84,6 +86,12 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     static final String[] PERSONALIDADES = {"alegre", "timida", "corajosa", "gananciosa", "gentil", "sarcastica"};
 
     final SimpleContainer inventario = new SimpleContainer(27);
+    final SimpleContainer equipamentos = new SimpleContainer(6);
+    int idade = 25;
+    String estadoCivil = "Solteiro";
+    UUID esperandoCom, seguindo;
+    private BlockPos quebrandoPos;
+    private int tempoQuebrando;
     final Map<UUID, Integer> confianca = new HashMap<>();
     String nome = "";
     int fome = 16;
@@ -102,6 +110,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     public Npc(EntityType<? extends PathfinderMob> tipo, Level mundo) {
         super(tipo, mundo);
         setPersistenceRequired();
+        equipamentos.addListener(c -> sincronizarEquipamentos(false));
         if (!mundo.isClientSide) gerarIdentidade();
     }
 
@@ -112,28 +121,20 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         entityData.set(PERSONALIDADE, random.nextInt(PERSONALIDADES.length));
         nome = feminino ? NOMES_F[random.nextInt(NOMES_F.length)] : NOMES_M[random.nextInt(NOMES_M.length)];
         atualizarNome();
-        // pertences e equipamento inicial
-        inventario.addItem(new ItemStack(Items.BREAD, 2 + random.nextInt(3)));
-        inventario.addItem(new ItemStack(Items.APPLE, 1 + random.nextInt(3)));
-        inventario.addItem(new ItemStack(Items.WHEAT_SEEDS, 4 + random.nextInt(8)));
-        inventario.addItem(new ItemStack(Items.TORCH, 2 + random.nextInt(4)));
-        double r = random.nextDouble();
-        if (r < 0.35) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
-        else if (r < 0.55) { setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
-            inventario.addItem(new ItemStack(Items.ARROW, 24)); }
-        else if (r < 0.75) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_AXE));
-        if (random.nextDouble() < 0.4) setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
-        if (random.nextDouble() < 0.45) {
-            setItemSlot(EquipmentSlot.CHEST, new ItemStack(random.nextBoolean() ? Items.LEATHER_CHESTPLATE : Items.IRON_CHESTPLATE));
-            setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.LEATHER_LEGGINGS));
-            setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.LEATHER_BOOTS));
-        }
-        for (EquipmentSlot s : EquipmentSlot.values()) setDropChance(s, 0.1F);
+        idade = 18 + random.nextInt(28);
+        estadoCivil = random.nextDouble() < 0.35 ? "Casado" : "Solteiro";
+        for (EquipmentSlot slot : EquipmentSlot.values()) setDropChance(slot, 0.1F);
     }
 
     private void atualizarNome() {
+        entityData.set(NOME, nome);
         setCustomName(Component.literal(nome + (feminino() ? " ♀" : " ♂")));
         setCustomNameVisible(true);
+    }
+
+    @Override public Component getDisplayName() {
+        String n = entityData.get(NOME);
+        return Component.literal((n == null || n.isEmpty() ? nome : n) + (feminino() ? " ♀" : " ♂"));
     }
 
     public boolean feminino() { return entityData.get(GENERO) == 0; }
@@ -149,6 +150,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         entityData.define(GENERO, 0);
         entityData.define(PELE, 0);
         entityData.define(PERSONALIDADE, 0);
+        entityData.define(NOME, "");
     }
 
     public static AttributeSupplier.Builder atributos() {
@@ -212,9 +214,12 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             level().playSound(null, blockPosition(), SoundEvents.VILLAGER_YES, SoundSource.NEUTRAL, 1, 1.1F);
             return InteractionResult.CONSUME;
         }
+        esperandoCom = p.getUUID();
+        getNavigation().stop();
         getLookControl().setLookAt(p);
         Rede.abrir(p, new Rede.Abrir(getId(), nome, feminino() ? "Feminino" : "Masculino",
-                personalidade(), confiancaDe(p), credor != null && credor.equals(p.getUUID()) ? divida : 0));
+                personalidade(), confiancaDe(p), credor != null && credor.equals(p.getUUID()) ? divida : 0,
+                idade, estadoCivil));
         return InteractionResult.CONSUME;
     }
 
@@ -271,11 +276,36 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         NetworkHooks.openScreen(p, this);
     }
 
-    @Override public Component getDisplayName() { return Component.literal("Mochila de " + nome); }
+    void esperar(ServerPlayer p) {
+        seguindo = null; esperandoCom = p.getUUID();
+        tarefaTipo = null; getNavigation().stop();
+        falarPerto(p, "Tá bom, espero aqui.");
+    }
+
+    void seguir(ServerPlayer p) {
+        esperandoCom = null; seguindo = p.getUUID(); tarefaTipo = null;
+        falarPerto(p, "Pode deixar, vou atrás de você.");
+    }
+
+    void liberar(ServerPlayer p) {
+        if (esperandoCom != null && esperandoCom.equals(p.getUUID()) && seguindo == null)
+            esperandoCom = null;
+    }
 
     @Nullable @Override
     public AbstractContainerMenu createMenu(int id, Inventory inv, Player jogador) {
-        return ChestMenu.threeRows(id, inv, inventario);
+        sincronizarEquipamentos(true);
+        return new MenuEquip(id, inv, inventario, equipamentos);
+    }
+
+    private static final EquipmentSlot[] ORDEM_EQUIP = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
+            EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+
+    private void sincronizarEquipamentos(boolean paraContainer) {
+        for (int i = 0; i < ORDEM_EQUIP.length; i++) {
+            if (paraContainer) equipamentos.setItem(i, getItemBySlot(ORDEM_EQUIP[i]).copy());
+            else setItemSlot(ORDEM_EQUIP[i], equipamentos.getItem(i).copy());
+        }
     }
 
     // ---------------- tarefas pedidas pelo player ----------------
@@ -323,6 +353,7 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             }
             addBloco(new BlockPos(x, y + 2, z), Blocks.TORCH.defaultBlockState());
             addBloco(new BlockPos(x + 1, y, z - 1), Blocks.CRAFTING_TABLE.defaultBlockState());
+            addBloco(new BlockPos(x - 1, y, z - 1), Blocks.RED_BED.defaultBlockState());
         }
         meta = filaConstrucao.size();
     }
@@ -371,7 +402,19 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             if ("cacar".equals(tarefaTipo) && ++progresso >= meta) concluirTarefa();
             setTarget(null);
         }
-        if (tarefaTipo != null) executarTarefa();
+        if (seguindo != null && level() instanceof ServerLevel m) {
+            ServerPlayer dono = m.getServer().getPlayerList().getPlayer(seguindo);
+            if (dono == null || dono.level() != level()) seguindo = null;
+            else if (distanceTo(dono) > 3) getNavigation().moveTo(dono, 1.15);
+            else getNavigation().stop();
+        } else if (esperandoCom != null && level() instanceof ServerLevel m) {
+            ServerPlayer dono = m.getServer().getPlayerList().getPlayer(esperandoCom);
+            if (dono != null && dono.level() == level()) {
+                getLookControl().setLookAt(dono);
+                if (distanceTo(dono) > 4) getNavigation().moveTo(dono, 1.0);
+                else getNavigation().stop();
+            }
+        } else if (tarefaTipo != null) executarTarefa();
         else if (--cerebroTimer <= 0) {
             cerebroTimer = 200 + random.nextInt(300);
             vidaPropria();
@@ -398,18 +441,62 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
     }
 
     private void vidaPropria() {
+        fabricarEQuipar();
         long hora = level().getDayTime() % 24000;
         double r = random.nextDouble();
-        if (hora > 12500 && hora < 23000 && r < 0.5) { // noite: acampamento
-            tarefaTipo = "construir"; tarefaDetalhe = "acampamento"; tarefaDoPlayer = false;
-            progresso = 0; prepararConstrucao("acampamento", blockPosition());
-        } else if (r < 0.2) comecarSozinho("madeira", "carvalho");
-        else if (r < 0.35) comecarSozinho("minerar", "carvao");
-        else if (r < 0.5) comecarSozinho("plantar", "trigo");
-        else if (r < 0.62) comecarSozinho("cacar", "porco");
-        else if (r < 0.72) { // pular igual player, de brincadeira
+        int troncos = contarItem(Items.OAK_LOG) + contarItem(Items.SPRUCE_LOG) + contarItem(Items.BIRCH_LOG);
+        if (hora > 12500 && hora < 23000 && r < 0.5) {
+            tarefaTipo = "construir"; tarefaDetalhe = troncos >= 8 ? "cabana" : "acampamento";
+            tarefaDoPlayer = false; progresso = 0;
+            prepararConstrucao(tarefaDetalhe, blockPosition());
+        } else if (troncos < 6) comecarSozinho("madeira", "carvalho");
+        else if (fome <= 10 || r < 0.3) comecarSozinho("cacar", "porco");
+        else if (r < 0.5) comecarSozinho("minerar", getMainHandItem().is(Items.WOODEN_PICKAXE)
+                || getMainHandItem().is(Items.STONE_PICKAXE) ? "ferro" : "carvao");
+        else if (r < 0.65) comecarSozinho("plantar", "trigo");
+        else if (r < 0.75) {
             setDeltaMovement(getDeltaMovement().x, 0.42, getDeltaMovement().z);
             hasImpulse = true;
+        }
+    }
+
+    private int contarItem(Item item) {
+        int total = 0;
+        for (int i = 0; i < inventario.getContainerSize(); i++)
+            if (inventario.getItem(i).is(item)) total += inventario.getItem(i).getCount();
+        return total;
+    }
+
+    private boolean consumir(Item item, int qtd) {
+        if (contarItem(item) < qtd) return false;
+        for (int i = 0; i < inventario.getContainerSize() && qtd > 0; i++) {
+            ItemStack s = inventario.getItem(i);
+            if (s.is(item)) { int tira = Math.min(qtd, s.getCount()); s.shrink(tira); qtd -= tira; }
+        }
+        return true;
+    }
+
+    /** Progressão igual player: tronco vira tábua, tábua vira ferramenta, pedra melhora a ferramenta. */
+    private void fabricarEQuipar() {
+        if (contarItem(Items.OAK_PLANKS) < 8 && consumir(Items.OAK_LOG, 2))
+            inventario.addItem(new ItemStack(Items.OAK_PLANKS, 8));
+        if (contarItem(Items.STICK) < 4 && consumir(Items.OAK_PLANKS, 2))
+            inventario.addItem(new ItemStack(Items.STICK, 4));
+        if (getMainHandItem().isEmpty() && consumir(Items.OAK_PLANKS, 3) && consumir(Items.STICK, 2))
+            setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.WOODEN_PICKAXE));
+        if (contarItem(Items.COBBLESTONE) >= 3 && getMainHandItem().is(Items.WOODEN_PICKAXE)
+                && consumir(Items.COBBLESTONE, 3) && consumir(Items.STICK, 2))
+            setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_PICKAXE));
+        if (getOffhandItem().isEmpty() && consumir(Items.OAK_PLANKS, 6) && consumir(Items.IRON_INGOT, 1))
+            setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        // equipa a melhor arma/armadura que estiver na mochila
+        for (int i = 0; i < inventario.getContainerSize(); i++) {
+            ItemStack s = inventario.getItem(i);
+            if (s.isEmpty()) continue;
+            EquipmentSlot slot = getEquipmentSlotForItem(s);
+            if (slot.getType() == EquipmentSlot.Type.ARMOR && getItemBySlot(slot).isEmpty()) {
+                setItemSlot(slot, s.copy()); s.setCount(0);
+            }
         }
     }
 
@@ -505,9 +592,17 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
             alvoBloco = procurarAlvo(28);
             if (alvoBloco == null) { desistir("Não achei " + tarefaDetalhe + " por perto pra coletar."); return; }
         }
-        if (!irAte(alvoBloco, 2.4)) return;
+        if (!irAte(alvoBloco, 2.4)) { quebrandoPos = null; return; }
         swing(InteractionHand.MAIN_HAND);
-        tarefaTimer = 16;
+        if (!alvoBloco.equals(quebrandoPos)) {
+            quebrandoPos = alvoBloco;
+            float dureza = level().getBlockState(alvoBloco).getDestroySpeed(level(), alvoBloco);
+            float ferramenta = getMainHandItem().getDestroySpeed(level().getBlockState(alvoBloco));
+            tempoQuebrando = Math.max(10, (int) (dureza * 30 / Math.max(1, ferramenta)));
+        }
+        tarefaTimer = 5;
+        if ((tempoQuebrando -= 5) > 0) return;
+        quebrandoPos = null;
         if (level() instanceof ServerLevel m) {
             BlockState estado = m.getBlockState(alvoBloco);
             for (ItemStack drop : Block.getDrops(estado, m, alvoBloco, null, this, getMainHandItem()))
@@ -599,6 +694,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         tag.putInt("pele", entityData.get(PELE));
         tag.putInt("personalidade", entityData.get(PERSONALIDADE));
         tag.putInt("fome", fome);
+        tag.putInt("idade", idade);
+        tag.putString("estadoCivil", estadoCivil);
         tag.putInt("divida", divida);
         if (credor != null) tag.putUUID("credor", credor);
         ListTag itens = new ListTag();
@@ -619,6 +716,8 @@ public class Npc extends PathfinderMob implements net.minecraft.world.entity.mon
         entityData.set(PELE, tag.getInt("pele"));
         entityData.set(PERSONALIDADE, tag.getInt("personalidade"));
         fome = tag.getInt("fome");
+        idade = tag.contains("idade") ? tag.getInt("idade") : 25;
+        estadoCivil = tag.getString("estadoCivil").isEmpty() ? "Solteiro" : tag.getString("estadoCivil");
         divida = tag.getInt("divida");
         if (tag.hasUUID("credor")) credor = tag.getUUID("credor");
         ListTag itens = tag.getList("mochila", 10);

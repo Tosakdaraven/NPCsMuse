@@ -21,6 +21,8 @@ import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraftforge.common.extensions.IForgeMenuType;
 
 import java.util.Random;
 
@@ -34,6 +36,10 @@ public class NpcsMod {
     public static final RegistryObject<EntityType<Npc>> NPC = ENTIDADES.register("npc",
             () -> EntityType.Builder.<Npc>of(Npc::new, MobCategory.CREATURE)
                     .sized(0.6F, 1.8F).clientTrackingRange(10).build("npc"));
+    private static final DeferredRegister<MenuType<?>> MENUS =
+            DeferredRegister.create(ForgeRegistries.MENU_TYPES, ID);
+    public static final RegistryObject<MenuType<MenuEquip>> MENU_EQUIP =
+            MENUS.register("equipamentos", () -> IForgeMenuType.create(MenuEquip::new));
     public static final RegistryObject<Item> OVO = ITENS.register("npc_spawn_egg",
             () -> new ForgeSpawnEggItem(NPC, 0xC06040, 0x4060C0, new Item.Properties()));
 
@@ -41,6 +47,7 @@ public class NpcsMod {
         var bus = FMLJavaModLoadingContext.get().getModEventBus();
         ENTIDADES.register(bus);
         ITENS.register(bus);
+        MENUS.register(bus);
         Rede.registrar();
         bus.addListener((EntityAttributeCreationEvent e) -> e.put(NPC.get(), Npc.atributos().build()));
         bus.addListener((BuildCreativeModeTabContentsEvent e) -> {

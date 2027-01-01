@@ -9,6 +9,7 @@ import java.util.Random;
 /** Diálogos com personalidade, sentimento e observação do momento. */
 public class Conversa {
     private static final Random R = new Random();
+    private static final java.util.Map<Integer, String> ASSUNTO = new java.util.HashMap<>();
 
     private static String escolher(String... opcoes) { return opcoes[R.nextInt(opcoes.length)]; }
 
@@ -39,6 +40,32 @@ public class Conversa {
     public static String responder(Npc npc, ServerPlayer p, String texto) {
         String t = texto.toLowerCase();
         String jogador = p.getName().getString();
+        String assunto = ASSUNTO.getOrDefault(npc.getId(), "");
+        if (contem(t, "por que", "porque", "como assim", "serio", "sério", "e depois", "continua")) {
+            if (assunto.equals("trabalho")) return tom(npc, "Porque é assim que eu ganho a vida aqui: trabalho, recebo esmeraldas e compro o que preciso.");
+            if (assunto.equals("medo")) return tom(npc, "Porque de noite os monstros aparecem do nada. Já perdi um acampamento pra um creeper uma vez.");
+            if (assunto.equals("vila")) return tom(npc, "Porque aqui tem gente, comida e segurança. Lá fora sozinho é bem mais difícil.");
+            if (assunto.equals("fome")) return tom(npc, "Porque passei o dia trabalhando e esqueci de comer direito.");
+            return tom(npc, "É só o que eu observo vivendo aqui todo dia, " + jogador + ".");
+        }
+        if (contem(t, "quantos anos", "sua idade", "idade"))
+            return tom(npc, "Tenho " + npc.idade + " anos. " + (npc.idade < 25 ? "Ainda tô aprendendo muita coisa."
+                    : "Já vi bastante coisa por esse mundo."));
+        if (contem(t, "casado", "casada", "solteiro", "solteira", "namora", "marido", "esposa"))
+            return tom(npc, npc.estadoCivil.equals("Casado")
+                    ? "Sou " + (npc.feminino() ? "casada" : "casado") + ". Meu par mora por aqui também, a gente se ajuda."
+                    : "Sou " + (npc.feminino() ? "solteira" : "solteiro") + " por enquanto. Quem sabe um dia aparece alguém.");
+        if (contem(t, "o que voce esta fazendo", "o que você está fazendo", "ta fazendo o que", "tá fazendo o quê", "fazendo agora"))
+            return tom(npc, npc.tarefaTipo != null ? "Agora tô no meio de um serviço: " + npc.tarefaTipo
+                    + (npc.tarefaDetalhe != null ? " (" + npc.tarefaDetalhe + ")" : "") + ". Quer me mandar outra coisa?"
+                    : "Tava só vivendo: procurando comida, madeira, essas coisas. " + observacao(npc, p));
+        if (contem(t, "segue", "vem comigo", "me acompanha"))
+            return tom(npc, "É só clicar em Me siga no menu que eu vou atrás de você pra onde for.");
+        if (contem(t, "espera", "fica aqui", "parado", "parada"))
+            return tom(npc, "Se quiser que eu fique, clica em Espere aqui no menu. Fico quietinha no lugar.");
+        if (contem(t, "espada", "arco", "escudo", "armadura", "arma", "equipamento"))
+            return tom(npc, "Comecei do zero, igual você. Fui pegando madeira, fazendo ferramenta e melhorando. "
+                    + "Se quiser me equipar melhor, abre meu inventário e coloca lá.");
         int conf = npc.confiancaDe(p);
         if (contem(t, "oi", "ola", "olá", "eae", "opa", "bom dia", "boa noite", "boa tarde"))
             return tom(npc, escolher("Oi, " + jogador + "! " + observacao(npc, p),
@@ -50,9 +77,9 @@ public class Conversa {
         if (contem(t, "seu nome", "como se chama", "quem e voce", "quem é você"))
             return tom(npc, "Eu sou " + npc.nome + ". " + (npc.feminino() ? "Moro por essas bandas" : "Moro por essas bandas")
                     + " e faço um pouco de tudo: planto, caço, minero...");
-        if (contem(t, "fome", "comer", "comida"))
+        if (contem(t, "fome", "comer", "comida")) { ASSUNTO.put(npc.getId(), "fome");
             return tom(npc, npc.fome <= 6 ? "Fome eu tô, e muita! Se tiver uma maçã sobrando, aceito feliz."
-                    : "Comi faz pouco tempo, tô satisfeita por enquanto.");
+                    : "Comi faz pouco tempo, tô satisfeita por enquanto."); }
         if (contem(t, "trabalho", "tarefa", "ajuda", "preciso de voce", "preciso de você"))
             return tom(npc, "É só clicar em Ações e me mandar fazer: plantar, construir, caçar, minerar ou pegar madeira. "
                     + (npc.personalidade().equals("gananciosa") ? "Com pagamento em esmeraldas, claro."
